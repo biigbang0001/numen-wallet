@@ -21,6 +21,7 @@ import {
 } from 'polkadot-api'
 import { getFakeTxCreator, signatureExtensionTxCreator } from 'polkadot-api/tx-creator'
 import { getWsProvider } from 'polkadot-api/ws'
+import { quoteGasPaymentCall, readBridgeFee } from '@/evm/bridge'
 import {
   balanceOfCall,
   DECIMALS_CALL,
@@ -1338,6 +1339,10 @@ export function createPapiRepository(network: Network): ChainRepository {
         },
         deposit: charged(run.storage_deposit),
       }
+    },
+
+    async bridgeFee(bridge: string, destinationDomain: number): Promise<bigint> {
+      return readBridgeFee(await ethCall(bridge, quoteGasPaymentCall(destinationDomain), 'latest'))
     },
 
     async claimable(h160: string): Promise<bigint> {

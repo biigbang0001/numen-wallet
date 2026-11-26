@@ -32,8 +32,10 @@ export function evmChainParams(network: Network, facts: ChainFacts): EvmChainPar
   }
 }
 
-interface EthereumProvider {
-  request(args: { method: string; params?: unknown[] }): Promise<unknown>
+export interface EthereumProvider {
+  request(args: { method: string; params?: unknown[] | Record<string, unknown> }): Promise<unknown>
+  on?(event: string, listener: (...args: unknown[]) => void): void
+  removeListener?(event: string, listener: (...args: unknown[]) => void): void
 }
 
 export function metaMask(): EthereumProvider | null {
@@ -72,6 +74,24 @@ export function withdrawCall(publicKey: string, amount: bigint): string {
   return `${WITHDRAW}${word(publicKey)}${word(amount.toString(16))}`
 }
 
+/** Accounts MetaMask has already exposed to this page, without opening a prompt. */
+export async function connectedAccounts(): Promise<string[]> {
+  const provider = metaMask()
+  if (!provider) return []
+
+  return (await provider.request({ method: 'eth_accounts' })) as string[]
+}
+
+/** The EVM chain id MetaMask currently sits on, without opening a prompt. */
+export async function currentChainId(): Promise<number | null> {
+  const provider = metaMask()
+  if (!provider) return null
+
+  const hex = (await provider.request({ method: 'eth_chainId' })) as string
+  const parsed = Number.parseInt(hex, 16)
+  return Number.isNaN(parsed) ? null : parsed
+}
+
 /** Whichever accounts MetaMask has been let into, once the user allows the ask. */
 export async function evmAccounts(): Promise<string[]> {
   const provider = metaMask()
@@ -85,7 +105,7 @@ export async function evmAccounts(): Promise<string[]> {
  * signs against whichever chain it sits on, and on any other chain the
  * precompile address is a plain account that answers anything.
  */
-async function onNumen(network: Network, facts: ChainFacts): Promise<EthereumProvider> {
+export async function onNumen(network: Network, facts: ChainFacts): Promise<EthereumProvider> {
   const provider = metaMask()
   if (!provider) throw new Error('No MetaMask found')
 

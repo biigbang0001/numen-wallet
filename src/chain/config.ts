@@ -34,6 +34,60 @@ export const TOKENS: Record<number, { address: string; icon?: string }[]> = {
   ],
 }
 
+export interface BridgeBase {
+  chainId: number
+  domain: number
+  name: string
+  /** Synthetic NUMN ERC20 contract on the Base side, lowercase. */
+  token: string
+  rpcUrls: string[]
+  explorer: string
+  testnet: boolean
+}
+
+export interface BridgeRoute {
+  label: string
+  numenDomain: number
+  /** Native NUMN HypNative bridge contract on the Numen side, lowercase. */
+  numenBridge: string
+  base: BridgeBase
+}
+
+/**
+ * Hyperlane NUMN bridge routes keyed by the Numen EVM chain id.
+ * Protocol fees come from the contracts on chain rather than from here.
+ */
+export const BRIDGES: Record<number, BridgeRoute> = {
+  32026: {
+    label: 'Mainnet',
+    numenDomain: 32026,
+    numenBridge: '0x0cd52bf83734f86bf3c1e74b702a816001299e96',
+    base: {
+      chainId: 8453,
+      domain: 8453,
+      name: 'Base',
+      token: '0xc947c4c1aa52d1651cee45d63c7f08aaa140adf3',
+      rpcUrls: ['https://mainnet.base.org', 'https://base-rpc.publicnode.com'],
+      explorer: 'https://basescan.org',
+      testnet: false,
+    },
+  },
+  320261: {
+    label: 'Testnet',
+    numenDomain: 320261,
+    numenBridge: '0xba2c6b1a2ee4c1b860081b6dcc7e487195f62e04',
+    base: {
+      chainId: 84532,
+      domain: 84532,
+      name: 'Base Sepolia',
+      token: '0xbae196c3ac1488263681ed6225ea0bce4f68ccd7',
+      rpcUrls: ['https://sepolia.base.org'],
+      explorer: 'https://sepolia.basescan.org',
+      testnet: true,
+    },
+  },
+}
+
 export type NetworkId = 'mainnet' | 'testnet' | 'local'
 
 export interface Network {
@@ -119,4 +173,29 @@ export function explorerReferendum(network: Network, index: number): string {
 /** Every referendum there has ever been, which the wallet does not hold. */
 export function explorerGovernance(network: Network): string {
   return `${network.explorer}/governance`
+}
+
+/** An EVM address page on Numen Explorer. */
+export function explorerAddress(network: Network, address: string): string {
+  return `${network.explorer}/address/${address}`
+}
+
+/** An EVM transaction page on Numen Explorer. */
+export function explorerTx(network: Network, hash: string): string {
+  return `${network.explorer}/tx/${hash}`
+}
+
+/** A Base transaction page on BaseScan. */
+export function baseTx(base: BridgeBase, hash: string): string {
+  return `${base.explorer}/tx/${hash}`
+}
+
+/** The synthetic NUMN contract page on BaseScan. */
+export function baseToken(base: BridgeBase): string {
+  return `${base.explorer}/token/${base.token}`
+}
+
+/** One holder's synthetic NUMN balance page on BaseScan. */
+export function baseTokenHolder(base: BridgeBase, holder: string): string {
+  return `${base.explorer}/token/${base.token}?a=${holder}`
 }

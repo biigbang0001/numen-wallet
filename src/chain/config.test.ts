@@ -1,9 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { isEvmAddress } from '@/lib/address'
 import {
+  baseToken,
+  baseTokenHolder,
+  baseTx,
+  BRIDGES,
   defaultNetwork,
   explorerAccount,
+  explorerAddress,
   explorerToken,
+  explorerTx,
   NETWORKS,
   siteOf,
   TOKENS,
@@ -83,5 +89,41 @@ describe('the tokens the wallet shows', () => {
       expect(isEvmAddress(address)).toBe(true)
       expect(address).toBe(address.toLowerCase())
     }
+  })
+})
+
+describe('the bridge routes the wallet ships', () => {
+  it('stores every bridge contract in lowercase and every endpoint as clean https', () => {
+    for (const [chainId, route] of Object.entries(BRIDGES)) {
+      expect(route.numenDomain).toBe(Number(chainId))
+      expect(isEvmAddress(route.numenBridge)).toBe(true)
+      expect(route.numenBridge).toBe(route.numenBridge.toLowerCase())
+      expect(isEvmAddress(route.base.token)).toBe(true)
+      expect(route.base.token).toBe(route.base.token.toLowerCase())
+      expect(route.base.explorer).toMatch(/^https:\/\//)
+      expect(route.base.explorer.endsWith('/')).toBe(false)
+      expect(route.base.rpcUrls.length).toBeGreaterThan(0)
+      for (const rpc of route.base.rpcUrls) {
+        expect(rpc).toMatch(/^https:\/\//)
+      }
+    }
+  })
+
+  it('builds explorer links for Numen EVM pages and BaseScan pages', () => {
+    const mainnet = BRIDGES[32026]!
+    const txHash = `0x${'ab'.repeat(32)}`
+    const holder = '0x9a1f82c3e4b71d6f2014c8b532a9014db62e3c82'
+
+    expect(explorerAddress(NETWORKS.mainnet, mainnet.numenBridge)).toBe(
+      `https://explorer.numen-network.org/address/${mainnet.numenBridge}`,
+    )
+    expect(explorerTx(NETWORKS.mainnet, txHash)).toBe(
+      `https://explorer.numen-network.org/tx/${txHash}`,
+    )
+    expect(baseTx(mainnet.base, txHash)).toBe(`https://basescan.org/tx/${txHash}`)
+    expect(baseToken(mainnet.base)).toBe(`https://basescan.org/token/${mainnet.base.token}`)
+    expect(baseTokenHolder(mainnet.base, holder)).toBe(
+      `https://basescan.org/token/${mainnet.base.token}?a=${holder}`,
+    )
   })
 })

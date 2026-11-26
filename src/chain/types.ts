@@ -617,6 +617,8 @@ export interface ChainRepository {
    * Rejects with the contract's reason when it would fail.
    */
   quoteTokenTransfer(from: string, token: string, to: string, amount: bigint): Promise<CallQuote>
+  /** Hyperlane protocol fee charged on Numen for bridging to `destinationDomain`. */
+  bridgeFee(bridge: string, destinationDomain: number): Promise<bigint>
   /** What an EVM address holds of a token, read again on every finalized block. */
   subscribeTokenBalance(
     token: string,

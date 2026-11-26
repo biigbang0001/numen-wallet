@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import logo from '@/assets/logo.svg'
-import { usingMock } from '@/chain'
+import { BRIDGES, usingMock } from '@/chain'
 import { EndpointModal } from '@/chain/EndpointModal'
 import { useChain } from '@/chain/provider'
 import { useBalances, useFacts, useHead, useReach } from '@/chain/queries'
@@ -68,6 +68,7 @@ import { SendModal } from '@/accounts/SendModal'
 import { UnlockModal } from '@/accounts/UnlockModal'
 import { ValidatorModal } from '@/accounts/ValidatorModal'
 import { GovernanceView } from '@/governance/GovernanceView'
+import { BridgeView } from '@/bridge/BridgeView'
 import { voters } from '@/governance/Voter'
 import { isSystemGroup, UNGROUPED_ID } from '@/accounts/layout'
 import { useAccountsStore } from '@/accounts/store'
@@ -213,7 +214,7 @@ function MetaMaskButton() {
   return <ToolButton icon={<WalletMetamask className="size-5" />} label="Add to MetaMask" onClick={add} />
 }
 
-type View = 'accounts' | 'governance'
+type View = 'accounts' | 'governance' | 'bridge'
 
 /**
  * Two pages is not enough to be worth a router, and a wallet that puts its
@@ -266,6 +267,9 @@ export function App() {
   const addresses = useMemo(() => accounts.map((account) => account.address), [accounts])
   const balances = useBalances(addresses)
   const facts = useFacts()
+  const bridge = facts.data ? BRIDGES[facts.data.evmChainId] : undefined
+  const views: TabOption<View>[] = bridge ? [...VIEWS, { id: 'bridge', label: 'Bridge' }] : VIEWS
+  const activeView: View = view === 'bridge' && !bridge ? 'accounts' : view
 
   const summary = accounts.reduce(
     (totals, account) => {
@@ -330,7 +334,7 @@ export function App() {
   )
 
   return (
-    <Tabs value={view} onChange={setView}>
+    <Tabs value={activeView} onChange={setView}>
       <header ref={setHeader} className="sticky top-0 z-40 border-b border-border bg-card">
         <div className={cn(SHELL, 'flex flex-wrap items-center gap-3 py-2.5')}>
           <div className="flex items-center gap-2.5 text-[15px] font-bold tracking-tight">
@@ -342,7 +346,7 @@ export function App() {
 
           <span className="flex-1" />
 
-          <TabBar options={VIEWS} />
+          <TabBar options={views} />
           <ActivityButton />
           <MetaMaskButton />
         </div>
@@ -360,6 +364,12 @@ export function App() {
         </main>
       ) : (
         <>
+          {bridge && facts.data && (
+            <TabPanel value="bridge">
+              <BridgeView route={bridge} facts={facts.data} />
+            </TabPanel>
+          )}
+
           <TabPanel value="governance">
             <GovernanceView
               accounts={accounts}

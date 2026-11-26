@@ -138,6 +138,18 @@ export function useTokenQuote(
   })
 }
 
+/** Hyperlane protocol fee on Numen for bridging to `destinationDomain`. */
+export function useBridgeFee(bridge: string | null, destinationDomain: number | null) {
+  const { repository, network } = useChain()
+
+  return useQuery({
+    queryKey: ['bridgeFee', network.id, bridge, destinationDomain],
+    queryFn: () => repository.bridgeFee(bridge!, destinationDomain!),
+    enabled: bridge !== null && destinationDomain !== null,
+    staleTime: 30_000,
+  })
+}
+
 /** What a claim would move to an H160, zero where there is nothing worth claiming. */
 export function useClaimable(h160: string | null) {
   const { repository, network, evm } = useChain()

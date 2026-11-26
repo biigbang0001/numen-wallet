@@ -806,7 +806,11 @@ interface Held {
 
 const NOTHING_PRIOR = { until: 0, amount: 0n }
 
-export function createMockRepository(start: EvmLayer = 'frontier'): ChainRepository {
+export function createMockRepository(
+  start: EvmLayer = 'frontier',
+  evmChainId?: number,
+): ChainRepository {
+  const facts: ChainFacts = evmChainId === undefined ? FACTS : { ...FACTS, evmChainId }
   let evm = start
   const runtimeListeners = new Set<(evm: EvmLayer) => void>()
   const leftBehind = new Map(LEFT_BEHIND)
@@ -1574,7 +1578,7 @@ export function createMockRepository(start: EvmLayer = 'frontier'): ChainReposit
 
   return {
     async facts(): Promise<ChainFacts> {
-      return FACTS
+      return facts
     },
 
     // Invented like everything else here, and steady so it reads as a stub
@@ -1813,6 +1817,10 @@ export function createMockRepository(start: EvmLayer = 'frontier'): ChainReposit
 
     async quoteTokenTransfer(from, token, to, amount): Promise<CallQuote> {
       return quoteToken(from, token, to, amount)
+    },
+
+    async bridgeFee(): Promise<bigint> {
+      return 10n * UNIT
     },
 
     subscribeTokenBalance(token, holder, onBalance): Unsubscribe {
