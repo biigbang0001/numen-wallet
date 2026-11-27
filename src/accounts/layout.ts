@@ -55,8 +55,12 @@ export interface Layout {
   watch: WatchEntry[]
   multisig: MultisigEntry[]
   proxied: ProxiedEntry[]
-  /** Set once the user has authorised the extension, so later loads reconnect. */
+  /** Legacy flag from before per-extension tracking, kept to migrate old layouts. */
   extensionConnected: boolean
+  /** Injected Substrate extension ids the user connected, so later loads reconnect. */
+  substrateExtensions: string[]
+  /** rdns of EIP-6963 wallets the user connected, so later loads reconnect silently. */
+  evmWallets: string[]
 }
 
 export function emptyLayout(): Layout {
@@ -68,6 +72,8 @@ export function emptyLayout(): Layout {
     multisig: [],
     proxied: [],
     extensionConnected: false,
+    substrateExtensions: [],
+    evmWallets: [],
   }
 }
 
@@ -129,12 +135,29 @@ export function reconcile(layout: Layout, addresses: string[]): Layout {
  * network, and networks change EVM layer on their own schedules, so this runs
  * each time the connected one turns out to run another.
  */
-export function rekey(layout: Layout, evm: EvmLayer): Layout {
+export function rekey(
+  layout: Layout,
+  evm: EvmLayer,
+  extraEvmAddresses: readonly string[] = [],
+): Layout {
   const moves = new Map<string, string>()
   for (const entry of layout.watch) {
     if (!entry.evmAddress) continue
     const next = mirrorOf(entry.evmAddress, evm)
     if (next !== entry.address) moves.set(entry.address, next)
+  }
+  if (extraEvmAddresses.length > 0) {
+    const present = new Set<string>([
+      ...layout.groups.flatMap((group) => group.accounts),
+      ...Object.keys(layout.names),
+      ...layout.hidden,
+    ])
+    const other: EvmLayer = evm === 'revive' ? 'frontier' : 'revive'
+    for (const h160 of extraEvmAddresses) {
+      const from = mirrorOf(h160, other)
+      const next = mirrorOf(h160, evm)
+      if (from !== next && present.has(from)) moves.set(from, next)
+    }
   }
   if (moves.size === 0) return layout
 
@@ -285,6 +308,12 @@ function repair(stored: Partial<Layout>): Layout {
     multisig: named<MultisigEntry>(stored.multisig).filter((m) => Array.isArray(m.signatories)),
     proxied: named<ProxiedEntry>(stored.proxied).filter((p) => typeof p.proxy === 'string'),
     extensionConnected: Boolean(stored.extensionConnected),
+    substrateExtensions: Array.isArray(stored.substrateExtensions)
+      ? stored.substrateExtensions.filter((id): id is string => typeof id === 'string')
+      : [],
+    evmWallets: Array.isArray(stored.evmWallets)
+      ? stored.evmWallets.filter((r): r is string => typeof r === 'string')
+      : [],
   }
 }
 

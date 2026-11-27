@@ -19,9 +19,10 @@ interface AccountsState {
 
   reconcile: (addresses: string[]) => void
   /** Files EVM accounts under what their H160s spend from on this EVM layer. */
-  rekey: (evm: EvmLayer) => void
+  rekey: (evm: EvmLayer, extraEvmAddresses?: readonly string[]) => void
   renameAccount: (address: string, name: string) => void
   forgetAccount: (address: string) => void
+  unhideAccounts: (addresses: readonly string[]) => void
   addWatch: (entry: WatchEntry) => void
   addMultisig: (entry: MultisigEntry) => void
   addProxied: (entry: ProxiedEntry) => void
@@ -49,6 +50,9 @@ interface AccountsState {
   endDrag: () => void
 
   setExtensionConnected: (connected: boolean) => void
+  addSubstrateExtension: (id: string) => void
+  removeSubstrateExtension: (id: string) => void
+  addEvmWallet: (rdns: string) => void
 }
 
 export const useAccountsStore = create<AccountsState>((set, get) => {
@@ -75,10 +79,19 @@ export const useAccountsStore = create<AccountsState>((set, get) => {
 
     reconcile: (addresses) => update((l) => layout.reconcile(l, addresses)),
 
-    rekey: (evm) => update((l) => layout.rekey(l, evm)),
+    rekey: (evm, extra) => update((l) => layout.rekey(l, evm, extra)),
 
     renameAccount: (address, name) =>
       update((l) => ({ ...l, names: { ...l.names, [address]: name } })),
+
+    unhideAccounts: (addresses) => {
+      if (addresses.length === 0) return
+      const show = new Set(addresses)
+      update((l) => {
+        const next = l.hidden.filter((a) => !show.has(a))
+        return next.length === l.hidden.length ? l : { ...l, hidden: next }
+      })
+    },
 
     /**
      * A watched or injected account is only hidden, the key lives elsewhere. A
@@ -185,5 +198,24 @@ export const useAccountsStore = create<AccountsState>((set, get) => {
     },
 
     setExtensionConnected: (extensionConnected) => update((l) => ({ ...l, extensionConnected })),
+
+    addSubstrateExtension: (id) =>
+      update((l) =>
+        l.substrateExtensions.includes(id)
+          ? l
+          : { ...l, substrateExtensions: [...l.substrateExtensions, id] },
+      ),
+
+    removeSubstrateExtension: (id) =>
+      update((l) =>
+        l.substrateExtensions.includes(id)
+          ? { ...l, substrateExtensions: l.substrateExtensions.filter((entry) => entry !== id) }
+          : l,
+      ),
+
+    addEvmWallet: (rdns) =>
+      update((l) =>
+        l.evmWallets.includes(rdns) ? l : { ...l, evmWallets: [...l.evmWallets, rdns] },
+      ),
   }
 })

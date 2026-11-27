@@ -120,6 +120,25 @@ describe('rekey', () => {
     const layout = filed(REVIVE)
     expect(rekey(layout, 'revive')).toBe(layout)
   })
+
+  it('rekeys connected EVM extension accounts that are not in watch and stays idempotent', () => {
+    const connected: Layout = {
+      ...emptyLayout(),
+      groups: [
+        { id: 'hot', name: 'Hot', accounts: [FRONTIER], collapsed: false },
+        { id: UNGROUPED_ID, name: 'Ungrouped', accounts: [], collapsed: false },
+      ],
+      names: { [FRONTIER]: 'Trading' },
+      hidden: [FRONTIER],
+      evmWallets: ['io.metamask'],
+    }
+
+    const upgraded = rekey(connected, 'revive', [H160])
+    expect(accountsIn(upgraded, 'hot')).toEqual([REVIVE])
+    expect(upgraded.names).toEqual({ [REVIVE]: 'Trading' })
+    expect(upgraded.hidden).toEqual([REVIVE])
+    expect(rekey(upgraded, 'revive', [H160])).toBe(upgraded)
+  })
 })
 
 describe('groups', () => {
@@ -208,11 +227,32 @@ describe('storage', () => {
   })
 
   it('survives a round trip', () => {
-    const layout = { ...seed(), names: { a: 'Vault' } }
+    const layout = {
+      ...seed(),
+      names: { a: 'Vault' },
+      substrateExtensions: ['subwallet-js'],
+      evmWallets: ['io.metamask'],
+    }
     saveLayout(layout)
     const loaded = loadLayout()
     expect(ids(loaded)).toEqual(['main', 'cold', UNGROUPED_ID])
     expect(loaded.names).toEqual({ a: 'Vault' })
+    expect(loaded.substrateExtensions).toEqual(['subwallet-js'])
+    expect(loaded.evmWallets).toEqual(['io.metamask'])
+  })
+
+  it('drops non-string entries when repairing connected extension lists', () => {
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        groups: [],
+        substrateExtensions: ['polkadot-js', 1, false],
+        evmWallets: ['io.metamask', 42, null],
+      }),
+    )
+    const loaded = loadLayout()
+    expect(loaded.substrateExtensions).toEqual(['polkadot-js'])
+    expect(loaded.evmWallets).toEqual(['io.metamask'])
   })
 
   it('rebuilds a layout that lost its system group', () => {

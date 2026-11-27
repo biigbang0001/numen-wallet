@@ -15,6 +15,7 @@ export interface WalletAccount {
  * deployment.
  */
 export interface SignerBackend {
+  id: string
   source: SignerSource
   label: string
   isAvailable(): Promise<boolean>

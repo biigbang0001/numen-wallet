@@ -1,18 +1,25 @@
 import type { WalletAccount } from '@/signing/types'
 
-export type AccountSource = 'extension' | 'keystore' | 'multisig' | 'proxied' | 'watch'
+export type AccountSource = 'extension' | 'evm' | 'keystore' | 'multisig' | 'proxied' | 'watch'
+
+export const CANNOT_SEND: Partial<Record<AccountSource, string>> = {
+  multisig: 'No signatory of this multisig is in this wallet',
+  proxied: 'The account it acts through is not in this wallet',
+  watch: 'Watch only account',
+}
 
 /**
  * One card in the wallet. `address` is always Numen SS58 and doubles as the id
  * the layout keys on, so an account keeps its group no matter which prefix the
  * extension handed it over in.
  *
- * `evmAddress` is set only for accounts that arrived as an H160. See
- * `evmToSubstrate` for why the pair cannot be built the other way round.
+ * `evmAddress` is set only for accounts that arrived as an H160. `evmWallet`
+ * holds the EIP-6963 rdns when that H160 was connected from a browser wallet.
  */
 export interface Account {
   address: string
   evmAddress: string | null
+  evmWallet: string | null
   name: string
   source: AccountSource
   /**

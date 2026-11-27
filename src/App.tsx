@@ -281,15 +281,8 @@ function Stat({ label, planck, lead = false }: { label: string; planck: bigint; 
 
 export function App() {
   const { repository, evm } = useChain()
-  const { accounts, byAddress, groups, connectExtension } = useAccounts()
+  const { accounts, byAddress, groups, connectExtension, connectEvmWallet } = useAccounts(evm)
   const store = useAccountsStore()
-  const { rekey } = store
-
-  // One layout serves every network, so EVM accounts follow the layer of the
-  // one connected, entries added later too
-  useEffect(() => {
-    if (evm) rekey(evm)
-  }, [evm, store.layout.watch, rekey])
   const dialog = useDialog<Modal>()
   const { modal, close, open: setModal } = dialog
   const [link] = useState(() => readLink(location.search))
@@ -498,7 +491,11 @@ export function App() {
         reopen={dialog.scope.reopen}
       >
         {modal?.kind === 'add' && (
-          <AddAccountModal connectExtension={connectExtension} onClose={close} />
+          <AddAccountModal
+            connectExtension={connectExtension}
+            connectEvmWallet={connectEvmWallet}
+            onClose={close}
+          />
         )}
 
         {modal?.kind === 'fromJson' && <FromJsonModal onClose={close} />}
@@ -575,18 +572,27 @@ export function App() {
           />
         )}
 
-        {modal?.kind === 'evmSend' && selected?.evmAddress && (
-          <EvmSendModal source={selected.evmAddress} accounts={accounts} onClose={close} />
-        )}
+        {modal?.kind === 'evmSend' &&
+          selected?.source === 'evm' &&
+          selected.evmAddress &&
+          selected.evmWallet && (
+            <EvmSendModal
+              source={selected.evmAddress}
+              walletRdns={selected.evmWallet}
+              accounts={accounts}
+              onClose={close}
+            />
+          )}
 
         {modal?.kind === 'tokenBalances' && selected && selectedEvm && (
           <TokenBalancesModal
             account={selected}
             source={selectedEvm}
             send={(holding, onBack) =>
-              selected.evmAddress ? (
+              selected.source === 'evm' && selected.evmAddress && selected.evmWallet ? (
                 <EvmSendModal
                   source={selected.evmAddress}
+                  walletRdns={selected.evmWallet}
                   accounts={accounts}
                   initial={holding}
                   onClose={onBack}

@@ -2,11 +2,10 @@ import { useEffect, useState } from 'react'
 import { useChain } from '@/chain/provider'
 import { useBalances, useEvmAccount, useFacts } from '@/chain/queries'
 import { totalOf, type Holding } from '@/chain/types'
-import { EvmSignerField } from '@/evm/WalletControls'
 import {
   evmAccounts,
   sendToken,
-  useEvmWallet,
+  useEvmWallets,
   wasRejected,
   withdrawFee,
   withdrawToSubstrate,
@@ -33,12 +32,15 @@ const NONE: Holding[] = []
  */
 export function EvmSendModal({
   source,
+  walletRdns,
   accounts,
   initial,
   onClose,
 }: {
   /** The EVM address the money leaves. */
   source: string
+  /** EIP-6963 rdns of the wallet this EVM account came from. */
+  walletRdns: string
   accounts: Account[]
   /** The holding the dialog opens with. Without one it opens on the coin. */
   initial?: Holding | undefined
@@ -46,7 +48,8 @@ export function EvmSendModal({
 }) {
   const { network } = useChain()
   const { data: facts } = useFacts()
-  const wallet = useEvmWallet()
+  const wallets = useEvmWallets()
+  const wallet = wallets.find((each) => each.info.rdns === walletRdns) ?? null
   // Until the chain answers, the holding the dialog opened with stands in for it
   const holdings = useHoldings(source) ?? (initial ? [initial] : NONE)
   const [held, setHeld] = useState<string[]>([])
@@ -169,8 +172,6 @@ export function EvmSendModal({
       onClose={onClose}
       onSubmit={send}
     >
-      <EvmSignerField />
-
       {/* The EVM wallet holds this address, not Numen Wallet, so the box takes a
           list of its own */}
       <AddressField

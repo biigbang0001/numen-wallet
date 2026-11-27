@@ -1,6 +1,8 @@
-import { useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import { useChain } from '@/chain/provider'
 import type { EvmLayer } from '@/chain/types'
+import { WalletIcon } from '@/evm/WalletControls'
+import { useEvmWallets, wasRejected, type EvmWallet } from '@/evm/wallet'
 import { cn } from '@/lib/cn'
 import {
   isEvmAddress,
@@ -10,16 +12,18 @@ import {
   toNumenAddress,
 } from '@/lib/address'
 import { plural } from '@/lib/plural'
+import { availableBackends, type SignerBackend } from '@/signing'
 import { addressOf, newMnemonic, seedOf } from '@/signing/vault'
+import { Badge } from '@/components/ui/badge'
 import { Checkbox } from '@/components/ui/checkbox'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Item, ItemActions, ItemContent, ItemMedia } from '@/components/ui/item'
-import { RefreshCw } from 'lucide-react'
+import { Puzzle, RefreshCw } from 'lucide-react'
 import { Identicon } from '@/ui/Identicon'
 import { LEDE, Modal } from '@/ui/Modal'
-import { Field } from '@/ui/Field'
+import { Field, INSIDE } from '@/ui/Field'
 import {
   Field as Row,
   FieldError,
@@ -29,6 +33,7 @@ import {
   NOTE,
 } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { Select } from '@/ui/Select'
 import { toast, toastProblem } from '@/ui/Toast'
 import { GroupField } from './GroupField'
 import { UNGROUPED_ID, type WatchEntry } from './layout'
@@ -46,8 +51,25 @@ const KINDS: Array<{ id: Kind; label: string }> = [
 ]
 
 interface AddAccountModalProps {
-  connectExtension: () => Promise<number>
+  connectExtension: (id?: string) => Promise<number>
+  connectEvmWallet: (wallet: EvmWallet) => Promise<number>
   onClose: () => void
+}
+
+type ExtensionChoice =
+  | {
+      id: string
+      kind: 'substrate'
+      label: string
+      backend: SignerBackend
+      iconWallet?: EvmWallet | undefined
+    }
+  | { id: string; kind: 'evm'; label: string; wallet: EvmWallet }
+
+function ChoiceIcon({ choice, className }: { choice: ExtensionChoice; className: string }) {
+  const wallet = choice.kind === 'evm' ? choice.wallet : choice.iconWallet
+  if (wallet) return <WalletIcon wallet={wallet} className={className} />
+  return <Puzzle className={cn(className, 'text-muted-foreground')} />
 }
 
 /**
@@ -125,14 +147,21 @@ function watched(input: string, owner: string | null, evm: EvmLayer | null): Omi
   return { address: mirrorOf(input, evm ?? 'frontier'), evmAddress: input }
 }
 
-export function AddAccountModal({ connectExtension, onClose }: AddAccountModalProps) {
+export function AddAccountModal({
+  connectExtension,
+  connectEvmWallet,
+  onClose,
+}: AddAccountModalProps) {
   const { repository, evm } = useChain()
   const addWatch = useAccountsStore((s) => s.addWatch)
   const moveAccount = useAccountsStore((s) => s.moveAccount)
   const importSuri = useAccountsStore((s) => s.importSuri)
+  const evmWallets = useEvmWallets()
 
   const [kind, setKind] = useState<Kind>('extension')
   const kindId = useId()
+  const [substrateBackends, setSubstrateBackends] = useState<SignerBackend[]>([])
+  const [pickedExt, setPickedExt] = useState('')
   const [name, setName] = useState('')
   const [address, setAddress] = useState('')
   const [phrase, setPhrase] = useState('')
@@ -143,6 +172,45 @@ export function AddAccountModal({ connectExtension, onClose }: AddAccountModalPr
   const [busy, setBusy] = useState(false)
   const [mnemonic, setMnemonic] = useState('')
 
+  useEffect(() => {
+    let active = true
+    availableBackends().then(
+      (backends) => {
+        if (active) setSubstrateBackends(backends)
+      },
+      () => {},
+    )
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const hasBothKinds = substrateBackends.length > 0 && evmWallets.length > 0
+
+  const extensionChoices = useMemo<ExtensionChoice[]>(
+    () => [
+      ...substrateBackends.map((backend) => ({
+        id: `substrate:${backend.id}`,
+        kind: 'substrate' as const,
+        label: backend.label,
+        backend,
+        iconWallet: evmWallets.find(
+          (wallet) => wallet.info.name.toLowerCase() === backend.label.toLowerCase(),
+        ),
+      })),
+      ...evmWallets.map((wallet) => ({
+        id: `evm:${wallet.info.rdns}`,
+        kind: 'evm' as const,
+        label: wallet.info.name,
+        wallet,
+      })),
+    ],
+    [substrateBackends, evmWallets],
+  )
+
+  const selectedExtension =
+    extensionChoices.find((choice) => choice.id === pickedExt) ?? extensionChoices[0]
+
   // The phrase a new key would get, so its face can be seen before it exists
   const [draft, setDraft] = useState(newMnemonic)
   const draftAddress = useMemo(() => addressOf(draft), [draft])
@@ -152,14 +220,38 @@ export function AddAccountModal({ connectExtension, onClose }: AddAccountModalPr
   const importFromExtension = async () => {
     setBusy(true)
     try {
-      const count = await connectExtension()
-      toast(count ? `${plural(count, 'account')} imported` : 'The extension shared no accounts')
+      if (selectedExtension?.kind === 'evm') {
+        const count = await connectEvmWallet(selectedExtension.wallet)
+        toast(
+          count
+            ? `${plural(count, 'account')} connected`
+            : `${selectedExtension.wallet.info.name} shared no accounts`,
+        )
+        onClose()
+        return
+      }
+      const count = await connectExtension(selectedExtension?.backend.id)
+      toast(
+        count
+          ? `${plural(count, 'account')} imported`
+          : `${selectedExtension?.label ?? 'The extension'} shared no accounts`,
+      )
       onClose()
     } catch (problem) {
+      if (selectedExtension?.kind === 'evm') {
+        if (!wasRejected(problem)) {
+          setError(
+            problem instanceof Error
+              ? problem.message
+              : `${selectedExtension.wallet.info.name} refused the connection`,
+          )
+        }
+        return
+      }
       setError(
         problem instanceof NoExtensionError
           ? 'No signing extension found. Install one and reload the page.'
-          : 'The extension refused the connection',
+          : `${selectedExtension?.label ?? 'The extension'} refused the connection`,
       )
     } finally {
       setBusy(false)
@@ -307,10 +399,48 @@ export function AddAccountModal({ connectExtension, onClose }: AddAccountModalPr
       </FieldSet>
 
       {kind === 'extension' && (
-        <p className={cn('mt-3.5', LEDE)}>
-          Your extension holds the keys and signs every transfer. The wallet only ever sees the
-          addresses it hands over.
-        </p>
+        <>
+          {extensionChoices.length > 1 && selectedExtension && (
+            <Field label="Extension" aside={selectedExtension.kind === 'evm' ? 'EVM' : 'Substrate'}>
+              <Select
+                value={selectedExtension.id}
+                onValueChange={setPickedExt}
+                options={extensionChoices.map((choice) => ({
+                  value: choice.id,
+                  label: choice.label,
+                  group: hasBothKinds ? (choice.kind === 'evm' ? 'EVM' : 'Substrate') : undefined,
+                  icon: <ChoiceIcon choice={choice} className="size-3.5" />,
+                }))}
+                label="Extension"
+                className={INSIDE}
+              >
+                <ChoiceIcon choice={selectedExtension} className="size-3.5" />
+              </Select>
+            </Field>
+          )}
+
+          {extensionChoices.length === 1 && selectedExtension && (
+            <Item variant="muted" className="mt-3 gap-2.5 rounded-lg p-2.5">
+              <ItemMedia>
+                <ChoiceIcon choice={selectedExtension} className="size-5" />
+              </ItemMedia>
+              <ItemContent className="text-[14px] font-semibold">
+                {selectedExtension.label}
+              </ItemContent>
+              <ItemActions>
+                <Badge variant="muted">
+                  {selectedExtension.kind === 'evm' ? 'EVM' : 'Substrate'}
+                </Badge>
+              </ItemActions>
+            </Item>
+          )}
+
+          <p className={cn('mt-3.5', LEDE)}>
+            {selectedExtension?.kind === 'evm'
+              ? 'Your EVM wallet holds the keys and signs withdrawals and token transfers. Governance, identity, and staking need a Numen account.'
+              : 'Your extension holds the keys and signs every transfer. Numen Wallet only ever sees the addresses it hands over.'}
+          </p>
+        </>
       )}
 
       {kind === 'create' && (

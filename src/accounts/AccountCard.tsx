@@ -43,9 +43,11 @@ import { Identicon } from '@/ui/Identicon'
 import { Menu, type MenuSection } from '@/ui/Menu'
 import { Tip } from '@/ui/Tip'
 import { toastProblem } from '@/ui/Toast'
+import { WalletIcon } from '@/evm/WalletControls'
+import { useEvmWallets } from '@/evm/wallet'
 import { useClaim } from './Authorize'
 import { useSessionStore } from './session'
-import { canSend, signsAlone, type Account } from './types'
+import { CANNOT_SEND, canSend, signsAlone, type Account } from './types'
 import { useShownEvmAddress } from './useAccounts'
 
 /**
@@ -96,12 +98,6 @@ const BADGES: Partial<Record<Account['source'], { icon: ReactNode; label: string
   multisig: { icon: <Users className="size-3" />, label: 'multisig' },
   proxied: { icon: <Waypoints className="size-3" />, label: 'proxied' },
   watch: WATCHING,
-}
-
-const CANNOT_SEND: Partial<Record<Account['source'], string>> = {
-  multisig: 'No signatory of this multisig is in this wallet',
-  proxied: 'The account it acts through is not in this wallet',
-  watch: 'Watch only account',
 }
 
 /**
@@ -251,6 +247,7 @@ function CardBody({
   open,
 }: CardProps) {
   const { network, evm } = useChain()
+  const evmWallets = useEvmWallets()
   const symbol = useSymbol()
   const { data: standing } = useStanding(account.address)
   const { data: registrars } = useRegistrars()
@@ -258,17 +255,29 @@ function CardBody({
   // that is what an empty account looks like and a dash only reads as broken
   const holdings = balance ?? ZERO_BALANCE
   const local = account.source === 'keystore'
-  const badge = BADGES[account.source]
+  const evmWallet = account.evmWallet
+    ? evmWallets.find((wallet) => wallet.info.rdns === account.evmWallet)
+    : undefined
+  const badge =
+    account.source === 'evm'
+      ? {
+          icon: evmWallet ? (
+            <WalletIcon wallet={evmWallet} className="size-3 rounded-[2px]" />
+          ) : (
+            <Puzzle className="size-3" />
+          ),
+          label: 'extension',
+        }
+      : BADGES[account.source]
   // A multisig or a proxied account nobody here can sign for is watched and
   // nothing else. The menu says as much by leaving items out, which reads as
   // missing rather than as locked, so the card says it in a word
-  const watched = account.source !== 'watch' && !canSend(account)
+  const watched = account.source !== 'watch' && account.source !== 'evm' && !canSend(account)
   // The menu writes to this account's own record, so a parent's is no answer here
   const identity = standing?.own ?? null
   const asked = pendingWith(identity) !== null
-  // Nothing here holds the key to an EVM address, so whatever leaves one is a
-  // call an EVM wallet signs rather than one Numen Wallet sends
-  const viaEvm = account.evmAddress !== null
+  // Only an account connected from a browser EVM wallet signs via that wallet
+  const viaEvm = account.source === 'evm'
   const shut = !viaEvm && !canSend(account)
   const { address: shownEvm, mapped } = useShownEvmAddress(account)
   // Which registrar this account is, if the chain lists it as one

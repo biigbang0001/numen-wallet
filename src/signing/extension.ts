@@ -1,26 +1,39 @@
 import { connectInjectedExtension, getInjectedExtensions } from 'polkadot-api/pjs-signer'
 import type { SignerBackend, WalletAccount } from './types'
 
-/** The only backend enabled in v1. It adds no dependency beyond PAPI itself. */
-export const extensionBackend: SignerBackend = {
-  source: 'extension',
-  label: 'Browser extension',
+const LABELS: Record<string, string> = {
+  'polkadot-js': 'Polkadot{.js}',
+  'subwallet-js': 'SubWallet',
+  talisman: 'Talisman',
+  enkrypt: 'Enkrypt',
+  polkagate: 'PolkaGate',
+  'fearless-wallet': 'Fearless Wallet',
+  nova: 'Nova Wallet',
+}
 
-  async isAvailable() {
-    return getInjectedExtensions().length > 0
-  },
+function extensionFor(id: string): SignerBackend {
+  return {
+    id,
+    source: 'extension',
+    label: LABELS[id] ?? id,
 
-  async connect(): Promise<WalletAccount[]> {
-    const names = getInjectedExtensions()
-    const connections = await Promise.all(names.map((name) => connectInjectedExtension(name)))
+    async isAvailable() {
+      return getInjectedExtensions().includes(id)
+    },
 
-    return connections.flatMap((extension) =>
-      extension.getAccounts().map((account) => ({
+    async connect(): Promise<WalletAccount[]> {
+      const connection = await connectInjectedExtension(id)
+      return connection.getAccounts().map((account) => ({
         address: account.address,
         label: account.name ?? account.address,
         source: 'extension' as const,
         signer: account.txCreator,
-      })),
-    )
-  },
+      }))
+    },
+  }
+}
+
+/** One backend per injected Substrate extension so each connects on its own. */
+export function extensionBackends(): SignerBackend[] {
+  return getInjectedExtensions().map(extensionFor)
 }

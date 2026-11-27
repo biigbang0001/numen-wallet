@@ -1,11 +1,16 @@
-import type { ComponentProps, ReactNode } from 'react'
+import { Fragment, type ComponentProps, type ReactNode } from 'react'
+import { CAPTION } from '@/components/ui/field'
 import {
   Select as SelectRoot,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { cn } from '@/lib/cn'
 import { Tip } from './Tip'
 
 export interface SelectOption {
@@ -15,6 +20,21 @@ export interface SelectOption {
   icon?: ReactNode
   /** Shown right of the label in the open list, for a figure worth choosing by. */
   detail?: ReactNode
+  /** Optional heading when options belong to named sections. */
+  group?: string | undefined
+}
+
+function sectionsOf(options: SelectOption[]): Array<{ label?: string | undefined; items: SelectOption[] }> {
+  const sections: Array<{ label?: string | undefined; items: SelectOption[] }> = []
+  for (const option of options) {
+    const prev = sections.at(-1)
+    if (prev && prev.label === option.group) {
+      prev.items.push(option)
+    } else {
+      sections.push({ label: option.group, items: [option] })
+    }
+  }
+  return sections
 }
 
 interface SelectProps {
@@ -72,16 +92,39 @@ export function Select({
       </Tip>
 
       <SelectContent position="popper" align="start" sideOffset={6}>
-        {options.map((option) => (
-          <SelectItem
-            key={option.value}
-            value={option.value}
-            icon={option.icon}
-            detail={option.detail}
-          >
-            {option.label}
-          </SelectItem>
-        ))}
+        {options.some((option) => option.group)
+          ? sectionsOf(options).map((section, index) => (
+              <Fragment key={section.label ?? index}>
+                {index > 0 && <SelectSeparator className="mx-1 my-1.5" />}
+                <SelectGroup>
+                  {section.label && (
+                    <SelectLabel className={cn('px-2 py-1 text-[10.5px]', CAPTION)}>
+                      {section.label}
+                    </SelectLabel>
+                  )}
+                  {section.items.map((option) => (
+                    <SelectItem
+                      key={option.value}
+                      value={option.value}
+                      icon={option.icon}
+                      detail={option.detail}
+                    >
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </Fragment>
+            ))
+          : options.map((option) => (
+              <SelectItem
+                key={option.value}
+                value={option.value}
+                icon={option.icon}
+                detail={option.detail}
+              >
+                {option.label}
+              </SelectItem>
+            ))}
       </SelectContent>
     </SelectRoot>
   )

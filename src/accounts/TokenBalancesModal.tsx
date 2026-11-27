@@ -26,7 +26,7 @@ import { ManageTokensPage } from './ManageTokensPage'
 import { ReceiveModal } from './ReceiveModal'
 import { TokenMark } from './TokenMark'
 import { tokenAmount, useHoldings, useImported } from './tokens'
-import type { Account } from './types'
+import { CANNOT_SEND, canSend, type Account } from './types'
 
 /** The dialog a row opened, which sits on top of the list until it closes. */
 type Opened = { kind: 'send'; holding: Holding } | { kind: 'receive'; token: Token } | null
@@ -51,6 +51,7 @@ export function TokenBalancesModal({
   const [managing, setManaging] = useState(false)
   const [opened, setOpened] = useField<Opened>('opened', null)
   const back = () => setOpened(null)
+  const movable = account.source === 'evm' || canSend(account)
 
   return (
     <>
@@ -126,16 +127,25 @@ export function TokenBalancesModal({
                           <span className="mr-1 font-mono text-[13.5px] font-semibold">
                             {tokenAmount(holding)}
                           </span>
-                          <Tip text={`Send ${token.symbol}`}>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              aria-label={`Send ${token.symbol}`}
-                              onClick={() => setOpened({ kind: 'send', holding })}
-                            >
-                              <Send />
-                            </Button>
+                          <Tip
+                            text={
+                              movable
+                                ? `Send ${token.symbol}`
+                                : (CANNOT_SEND[account.source] ?? 'Watch only account')
+                            }
+                          >
+                            <span className="inline-flex has-[:disabled]:cursor-not-allowed">
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                aria-label={`Send ${token.symbol}`}
+                                disabled={!movable}
+                                onClick={() => setOpened({ kind: 'send', holding })}
+                              >
+                                <Send />
+                              </Button>
+                            </span>
                           </Tip>
                           <Tip text={`Receive ${token.symbol}`}>
                             <Button

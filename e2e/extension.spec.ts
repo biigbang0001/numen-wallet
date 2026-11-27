@@ -137,3 +137,84 @@ test('MAX sends everything the fee leaves behind', async ({ page }) => {
   await expect(page.getByText('Transfer confirmed')).toBeVisible()
   await expect(dialog).toHaveCount(0)
 })
+
+const BOB_GENERIC = '5FHneW46xGXgs5mUiveU4sbTyGBzmstUspZC92UhjJM694ty'
+const ICON =
+  'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="4" fill="%2300b894"/></svg>'
+
+test('lists Substrate and EVM extensions individually in separate groups and reconnects only the connected one', async ({
+  page,
+}) => {
+  await page.addInitScript(
+    ({ alice, bob, icon }) => {
+      const signature = `0x${'00'.repeat(65)}`
+      const enabled: string[] = []
+      const stub = (id: string, address: string, name: string) => ({
+        version: '0.0.1',
+        enable: async () => {
+          enabled.push(id)
+          return {
+            signer: {
+              signPayload: async () => ({ id: 1, signature }),
+              signRaw: async () => ({ id: 1, signature }),
+            },
+            accounts: {
+              get: async () => [{ address, name, type: 'sr25519' }],
+              subscribe: () => () => {},
+            },
+          }
+        },
+      })
+      Object.assign(window, {
+        __enabled: enabled,
+        injectedWeb3: {
+          'polkadot-js': stub('polkadot-js', alice, 'Alice'),
+          'subwallet-js': stub('subwallet-js', bob, 'Bob'),
+        },
+      })
+
+      const detail = Object.freeze({
+        info: { uuid: 'sub-evm', name: 'SubWallet', icon, rdns: 'app.subwallet' },
+        provider: {
+          on() {},
+          removeListener() {},
+          request: async ({ method }: { method: string }) => {
+            if (method === 'eth_accounts' || method === 'eth_requestAccounts') {
+              return ['0x1234567890abcdef1234567890abcdef12345678']
+            }
+            return '0x4e306'
+          },
+        },
+      })
+      const announce = () =>
+        window.dispatchEvent(new CustomEvent('eip6963:announceProvider', { detail }))
+      window.addEventListener('eip6963:requestProvider', announce)
+      announce()
+    },
+    { alice: ALICE_GENERIC, bob: BOB_GENERIC, icon: ICON },
+  )
+  await page.goto('/')
+
+  await page.getByRole('button', { name: 'Add account' }).first().click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('combobox', { name: 'Extension' }).click()
+
+  const substrateGroup = page.getByRole('group', { name: 'Substrate' })
+  const evmGroup = page.getByRole('group', { name: 'EVM' })
+  await expect(substrateGroup.getByRole('option', { name: 'Polkadot{.js}' })).toBeVisible()
+  await expect(substrateGroup.getByRole('option', { name: 'SubWallet' })).toHaveText('SubWallet')
+  await expect(evmGroup.getByRole('option', { name: 'SubWallet' })).toHaveText('SubWallet')
+
+  await substrateGroup.getByRole('option', { name: 'SubWallet' }).click()
+  await dialog.getByRole('button', { name: 'Connect' }).click()
+  await expect(page.locator('article').filter({ hasText: 'Bob' })).toBeVisible()
+  await expect(page.locator('article').filter({ hasText: 'Alice' })).toHaveCount(0)
+
+  // Reload reconnects only SubWallet, never waking Polkadot{.js}
+  await page.reload()
+  await expect(page.locator('article').filter({ hasText: 'Bob' })).toBeVisible()
+  const enabledAfterReload = await page.evaluate(
+    () => (window as unknown as { __enabled: string[] }).__enabled,
+  )
+  expect(enabledAfterReload).toEqual(['subwallet-js'])
+})
