@@ -181,7 +181,7 @@ test('deleting a key says what it costs and then removes it', async ({ page }) =
   await expect(page.getByText('No accounts yet.')).toBeVisible()
 })
 
-test('what has vested stays frozen until it is asked for', async ({ page }) => {
+test('what has vested stays locked until it is unlocked', async ({ page }) => {
   await createKey(page)
   // createKey stops at the backup notice, which stands between here and the board
   await page.getByRole('checkbox').check()
@@ -192,14 +192,24 @@ test('what has vested stays frozen until it is asked for', async ({ page }) => {
 
   const dialog = page.getByRole('dialog')
   // Twenty thousand blocks in at one a block and vested five thousand blocks
-  // ago, so only what thawed since then is ready
-  await expect(dialog.getByText('5,000.0000 tNUMN', { exact: true })).toBeVisible()
-  await expect(dialog.getByText('40,000.0000 tNUMN', { exact: true })).toBeVisible()
-  await expect(dialog.getByText('40,000.0000 of 60,000.0000 tNUMN')).toBeVisible()
+  // ago, so fifteen thousand are unlocked, five thousand unlockable, forty thousand still vesting
+  const cards = dialog.locator('[data-slot=card]')
+  await expect(cards.nth(0)).toContainText('Unlockable')
+  await expect(cards.nth(0)).toContainText('5,000.0000 tNUMN')
+  await expect(cards.nth(1)).toContainText('Still vesting')
+  await expect(cards.nth(1)).toContainText('40,000.0000 tNUMN')
+
+  const schedule = cards.nth(2)
+  await expect(schedule).toContainText('60,000.0000 tNUMN')
+  await expect(schedule).toContainText('33.33% vested')
+  await expect(schedule.locator('[data-slot=vesting-bar] > div')).toHaveCount(3)
+  await expect(schedule).toContainText('15,000.0000 tNUMN')
+  await expect(schedule).toContainText('5,000.0000 tNUMN')
+  await expect(schedule).toContainText('40,000.0000 tNUMN')
 
   await dialog.getByLabel('Account password').fill(PASSWORD)
   await dialog.getByRole('button', { name: 'Sign and send' }).click()
-  await expect(page.getByText('Vested balance released')).toBeVisible()
+  await expect(page.getByText('Vested balance unlocked')).toBeVisible()
 })
 
 test('grants a schedule and says where the rate lands it', async ({ page }) => {
@@ -234,7 +244,7 @@ test('grants a schedule and says where the rate lands it', async ({ page }) => {
   await expect(page.getByText('Vesting schedule granted')).toBeVisible()
 })
 
-test('releases a schedule on behalf of another account', async ({ page }) => {
+test('unlocks a schedule on behalf of another account', async ({ page }) => {
   await createKey(page)
   await page.getByRole('checkbox').check()
   await page.getByRole('button', { name: 'Done' }).click()
@@ -255,11 +265,11 @@ test('releases a schedule on behalf of another account', async ({ page }) => {
   await child.getByRole('button', { name: 'Account menu' }).click()
   await page.getByRole('menuitem', { name: 'Vesting' }).click()
   await pickAddress(page, dialog, 'For', 'Vault')
-  await expect(dialog.getByText('5,000.0000 tNUMN', { exact: true })).toBeVisible()
+  await expect(dialog.locator('[data-slot=card]').first()).toContainText('5,000.0000 tNUMN')
 
   await dialog.getByLabel('Account password').fill('child password')
   await dialog.getByRole('button', { name: 'Sign and send' }).click()
-  await expect(page.getByText('Vested balance released')).toBeVisible()
+  await expect(page.getByText('Vested balance unlocked')).toBeVisible()
 })
 
 /**

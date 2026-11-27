@@ -104,3 +104,22 @@ export function formatAmount(planck: bigint, options: FormatOptions = {}): strin
 
   return frac ? `${about}${sign}${head}.${frac}${suffix}` : `${about}${sign}${head}${suffix}`
 }
+
+/**
+ * What share of `whole` `part` is, truncated to `digits` decimals and never
+ * rounded up. A positive sliver smaller than the last shown digit reads `<0.01%`
+ * rather than `0.00%`, and a share of nothing has no figure.
+ */
+export function formatPercent(part: bigint, whole: bigint, digits = 2): string {
+  if (whole <= 0n) return '—'
+  const clamped = part < 0n ? 0n : part
+  const scale = 10n ** BigInt(digits)
+  const scaled = (clamped * 100n * scale) / whole
+  if (scaled === 0n && clamped > 0n) {
+    return digits > 0 ? `<0.${'1'.padStart(digits, '0')}%` : '<1%'
+  }
+  const int = scaled / scale
+  if (digits === 0) return `${int}%`
+  const frac = (scaled % scale).toString().padStart(digits, '0')
+  return `${int}.${frac}%`
+}

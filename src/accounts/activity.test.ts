@@ -46,12 +46,12 @@ group('a call read out argument by argument', () => {
   })
 
   it('has nothing to write out for a call that carries nothing', () => {
-    expect(said({ kind: 'vest' })).toEqual({ title: 'Release what has vested', fields: [] })
+    expect(said({ kind: 'vest' })).toEqual({ title: 'Unlock vested balance', fields: [] })
   })
 
-  it('says whose schedule a release is for', () => {
+  it('says whose schedule an unlock is for', () => {
     expect(said({ kind: 'vestOther', target: TO })).toEqual({
-      title: 'Release what has vested',
+      title: 'Unlock vested balance',
       fields: [{ name: 'for', value: 'nu3oNks…Co98' }],
     })
   })

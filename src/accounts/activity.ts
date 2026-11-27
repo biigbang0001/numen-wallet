@@ -56,8 +56,8 @@ export const SETTLED: Record<Operation['kind'], string> = {
   asProxy: 'Sent as the proxied account',
   setSubs: 'Sub accounts saved',
   quitSub: 'Parent identity rejected',
-  vest: 'Vested balance released',
-  vestOther: 'Vested balance released',
+  vest: 'Vested balance unlocked',
+  vestOther: 'Vested balance unlocked',
   vestedTransfer: 'Vesting schedule granted',
   proposeBounty: 'Bounty proposed',
   acceptCurator: 'Curator role accepted',
@@ -250,9 +250,9 @@ export function describe(
         fields: row({ bounty: `${operation.bounty}.${operation.child}` }),
       }
     case 'vest':
-      return { title: 'Release what has vested', fields: [] }
+      return { title: 'Unlock vested balance', fields: [] }
     case 'vestOther':
-      return { title: 'Release what has vested', fields: row({ for: who(operation.target) }) }
+      return { title: 'Unlock vested balance', fields: row({ for: who(operation.target) }) }
     case 'vestedTransfer':
       return {
         title: 'Grant a vesting schedule',

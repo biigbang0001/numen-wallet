@@ -5,6 +5,7 @@ import {
   amountOrZero,
   amountProblem,
   formatAmount,
+  formatPercent,
   parseAmount,
 } from './balance'
 import { UNIT } from '@/chain/config'
@@ -185,5 +186,36 @@ describe('an amount on decimals of its own', () => {
     expect(() => parseAmount('7.5', 0)).toThrow(AmountError)
     expect(amountInput('7.5', 0)).toBe('7.')
     expect(formatAmount(7n, { decimals: 0, precision: 0 })).toBe('7')
+  })
+})
+
+describe('formatPercent', () => {
+  it('formats exact shares at zero, middle, and full', () => {
+    expect(formatPercent(0n, 60_000n * UNIT)).toBe('0.00%')
+    expect(formatPercent(15_000n * UNIT, 60_000n * UNIT)).toBe('25.00%')
+    expect(formatPercent(60_000n * UNIT, 60_000n * UNIT)).toBe('100.00%')
+  })
+
+  it('truncates instead of rounding up right at the step boundaries', () => {
+    expect(formatPercent(1n, 3n)).toBe('33.33%')
+    expect(formatPercent(99_999n, 100_000n)).toBe('99.99%')
+    expect(formatPercent(1n, 10_000n)).toBe('0.01%')
+  })
+
+  it('marks a positive sliver below the last digit instead of showing zero', () => {
+    expect(formatPercent(9_999n, 100_000_000n)).toBe('<0.01%')
+    expect(formatPercent(1n, 10n ** 24n)).toBe('<0.01%')
+  })
+
+  it('returns an em dash when the whole is zero', () => {
+    expect(formatPercent(0n, 0n)).toBe('—')
+    expect(formatPercent(10n, 0n)).toBe('—')
+  })
+
+  it('respects custom decimal counts including zero', () => {
+    expect(formatPercent(0n, 100n, 0)).toBe('0%')
+    expect(formatPercent(1n, 1_000n, 0)).toBe('<1%')
+    expect(formatPercent(1n, 3n, 0)).toBe('33%')
+    expect(formatPercent(1n, 10_000n, 1)).toBe('<0.1%')
   })
 })

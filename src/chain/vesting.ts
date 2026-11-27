@@ -45,6 +45,34 @@ export function releasable({ schedules, lock }: Vesting, height: number): bigint
   return lock > still ? lock - still : 0n
 }
 
+export interface ScheduleSplit {
+  unlocked: bigint
+  unlockable: bigint
+  stillVesting: bigint
+}
+
+/**
+ * Splits each schedule into unlocked, unlockable, and still vesting at `height`.
+ * Every pallet_vesting write sets `lock` to `stillLocked(schedules, T)` for one
+ * uniform block `T`, and `stillLocked` is non-increasing, so the earliest block
+ * reaching `lock` gives each schedule's unlocked share.
+ */
+export function vestingSplit({ schedules, lock }: Vesting, height: number): ScheduleSplit[] {
+  let lo = 0
+  let hi = Math.max(0, height)
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2)
+    if (stillLocked(schedules, mid) <= lock) hi = mid
+    else lo = mid + 1
+  }
+  return schedules.map((schedule) => {
+    const stillVesting = lockedAt(schedule, height)
+    const done = schedule.locked - stillVesting
+    const unlocked = schedule.locked - lockedAt(schedule, lo)
+    return { unlocked, unlockable: done - unlocked, stillVesting }
+  })
+}
+
 /** Blocks in a day, since a grant is written in days and stored per block. */
 export const dayBlocks = (blockSeconds: number) => 86_400 / blockSeconds
 
