@@ -333,7 +333,7 @@ export function App() {
         <>
           {bridge && facts.data && (
             <TabPanel value="bridge">
-              <BridgeView route={bridge} facts={facts.data} />
+              <BridgeView route={bridge} facts={facts.data} accounts={accounts} />
             </TabPanel>
           )}
 

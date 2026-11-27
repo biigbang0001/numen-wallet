@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { BRIDGES, NETWORKS, UNIT } from '@/chain/config'
 import { createMockRepository } from '@/chain/mock'
+import { reviveAccount, reviveAddress } from '@/lib/address'
 import {
   baseChainParams,
   bridgeRecipientProblem,
   bridgeToBase,
   bridgeToNumen,
+  derivedBaseRecipientProblem,
   ensureBase,
   estimateNumenBridgeGas,
+  findLocalDerivedOwner,
   maxNumenBridgeable,
   padAddress32,
   quoteGasPaymentCall,
@@ -64,6 +67,48 @@ describe('recipient validation for bridging', () => {
       /bridge contract/,
     )
     expect(bridgeRecipientProblem(MAINNET.base.token, MAINNET)).toMatch(/bridge contract/)
+  })
+
+  it('matches local Numen accounts by derived H160 while ignoring real EVM accounts', () => {
+    const aliceH160 = reviveAddress(ALICE)
+    const accounts = [
+      { address: reviveAccount(SENDER), name: 'MetaMask', evmAddress: SENDER },
+      { address: reviveAccount(RECIPIENT), name: 'Padded watch', evmAddress: null },
+      { address: ALICE, name: 'Alice', evmAddress: null },
+    ]
+
+    // Case-insensitive match against a Numen Substrate account's derived H160
+    expect(findLocalDerivedOwner(aliceH160.toUpperCase().replace('0X', '0x'), accounts)).toEqual({
+      address: ALICE,
+      name: 'Alice',
+    })
+    // Real secp256k1 EVM accounts (connected or watched as 0xEE×12 SS58) must never be flagged
+    expect(findLocalDerivedOwner(SENDER, accounts)).toBeNull()
+    expect(findLocalDerivedOwner(RECIPIENT, accounts)).toBeNull()
+  })
+
+  it('blocks bridging to a Base address derived from a Numen Substrate account', () => {
+    const aliceH160 = reviveAddress(ALICE)
+
+    expect(derivedBaseRecipientProblem(RECIPIENT, null, 'Base', true)).toBeNull()
+    // An H160 resolving to its own 0xEE×12 fallback account is a real EVM key, not derived
+    expect(
+      derivedBaseRecipientProblem(RECIPIENT, { address: reviveAccount(RECIPIENT) }, 'Base', true),
+    ).toBeNull()
+
+    expect(
+      derivedBaseRecipientProblem(aliceH160, { address: ALICE, name: 'Alice' }, 'Base', true),
+    ).toBe(
+      'This 0x belongs to your Numen account Alice (nu7SVAy…SUyb) and has no key on Base. Click Self or use a Base wallet address.',
+    )
+    expect(
+      derivedBaseRecipientProblem(aliceH160, { address: ALICE, name: 'Alice' }, 'Base', false),
+    ).toBe(
+      'This 0x belongs to your Numen account Alice (nu7SVAy…SUyb) and has no key on Base. Use a Base wallet address.',
+    )
+    expect(derivedBaseRecipientProblem(aliceH160, { address: ALICE }, 'Base', true)).toBe(
+      'This 0x belongs to Numen account nu7SVAy…SUyb and has no key on Base. Use a Base wallet address.',
+    )
   })
 })
 

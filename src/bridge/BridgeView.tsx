@@ -1,9 +1,10 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import { ArrowLeftRight, ExternalLink } from 'lucide-react'
 import NetworkBase from '@web3icons/react/icons/networks/NetworkBase'
 import NetworkBaseSepolia from '@web3icons/react/icons/networks/NetworkBaseSepolia'
 import logo from '@/assets/logo.svg'
 import { AmountField } from '@/accounts/AmountField'
+import type { Account } from '@/accounts/types'
 import {
   baseToken,
   baseTokenHolder,
@@ -50,12 +51,15 @@ import {
   bridgeRecipientProblem,
   bridgeToBase,
   bridgeToNumen,
+  derivedBaseRecipientProblem,
   ensureBase,
   estimateNumenBridgeGas,
+  findLocalDerivedOwner,
   maxNumenBridgeable,
   readBaseState,
   watchBaseToken,
   type BaseBridgeState,
+  type DerivedOwner,
 } from '@/evm/bridge'
 import { EvmSignerField, WalletIcon } from '@/evm/WalletControls'
 import {
@@ -66,7 +70,7 @@ import {
   useEvmWallets,
   wasRejected,
 } from '@/evm/wallet'
-import { isEvmAddress, shorten } from '@/lib/address'
+import { isEvmAddress, reviveAccount, shorten } from '@/lib/address'
 import { amountProblem, formatAmount, parseAmount } from '@/lib/balance'
 import { cn } from '@/lib/cn'
 import { CardMark } from '@/ui/CardMark'
@@ -192,8 +196,16 @@ function formatClock(timestamp: number): string {
  * pallet-revive-eth-rpc indexes Dispatch and InsertedIntoTree logs for the
  * Hyperlane validator and relayer.
  */
-export function BridgeView({ route, facts }: { route: BridgeRoute; facts: ChainFacts }) {
-  const { network } = useChain()
+export function BridgeView({
+  route,
+  facts,
+  accounts = [],
+}: {
+  route: BridgeRoute
+  facts: ChainFacts
+  accounts?: readonly Account[]
+}) {
+  const { network, repository, evm } = useChain()
   const wallets = useEvmWallets()
   const wallet = useEvmWallet()
   const [direction, setDirection] = useState<BridgeDirection>('n2b')
@@ -268,6 +280,34 @@ export function BridgeView({ route, facts }: { route: BridgeRoute; facts: ChainF
   const numenTransferable = mirror ? balances[mirror]?.transferable : undefined
 
   const { data: numenBridgeFee } = useBridgeFee(route.numenBridge, route.base.domain)
+
+  const trimmedRecipient = recipient.trim()
+  const candidateH160 =
+    n2b && bridgeRecipientProblem(trimmedRecipient, route) === null ? trimmedRecipient : null
+  const localDerivedOwner = useMemo(
+    () =>
+      candidateH160 && evm === 'revive' ? findLocalDerivedOwner(candidateH160, accounts) : null,
+    [candidateH160, evm, accounts],
+  )
+  const lookupH160 =
+    candidateH160 && evm === 'revive' && !localDerivedOwner ? candidateH160 : null
+  const chainOwnerQuery = useEvmAccount(lookupH160)
+  const derivedOwner: DerivedOwner | null =
+    localDerivedOwner ??
+    (lookupH160 && chainOwnerQuery.data && chainOwnerQuery.data !== reviveAccount(lookupH160)
+      ? { address: chainOwnerQuery.data }
+      : null)
+  const derivedProblem = candidateH160
+    ? derivedBaseRecipientProblem(candidateH160, derivedOwner, route.base.name, Boolean(sender))
+    : null
+  const verifyingRecipient =
+    candidateH160 !== null &&
+    (evm === null || (lookupH160 !== null && chainOwnerQuery.isPending))
+  const recipientAlert =
+    derivedProblem ??
+    (lookupH160 && chainOwnerQuery.isError
+      ? 'Could not verify whether this 0x belongs to a Numen account. Try again.'
+      : recipientError)
 
   useEffect(() => {
     if (!wallet || !n2b || !sender || !onNumenChain || numenBridgeFee === undefined) {
@@ -436,6 +476,23 @@ export function BridgeView({ route, facts }: { route: BridgeRoute; facts: ChainF
     const target = recipient.trim()
 
     if (n2b) {
+      if (evm === null) {
+        setRecipientError('Waiting for chain runtime to verify this address')
+        return
+      }
+      if (evm === 'revive') {
+        const localOwner = findLocalDerivedOwner(target, accounts)
+        const localProblem = derivedBaseRecipientProblem(
+          target,
+          localOwner,
+          route.base.name,
+          Boolean(sender),
+        )
+        if (localProblem) {
+          setRecipientError(localProblem)
+          return
+        }
+      }
       if (numenBridgeFee === undefined) {
         setAmountError('Reading bridge fee from chain')
         return
@@ -455,6 +512,27 @@ export function BridgeView({ route, facts }: { route: BridgeRoute; facts: ChainF
 
       setBusy(true)
       try {
+        if (evm === 'revive') {
+          let chainOwner: string
+          try {
+            chainOwner = await repository.evmAccount(target)
+          } catch {
+            setRecipientError(
+              'Could not verify whether this 0x belongs to a Numen account. Try again.',
+            )
+            return
+          }
+          const chainProblem = derivedBaseRecipientProblem(
+            target,
+            { address: chainOwner },
+            route.base.name,
+            Boolean(sender),
+          )
+          if (chainProblem) {
+            setRecipientError(chainProblem)
+            return
+          }
+        }
         const hash = await bridgeToBase(
           wallet,
           network,
@@ -718,7 +796,11 @@ export function BridgeView({ route, facts }: { route: BridgeRoute; facts: ChainF
                 </Field>
                 {baseError && <FieldError>{baseError}</FieldError>}
 
-                <Field label={n2b ? `Recipient on ${route.base.name}` : `Recipient on ${network.name}`}>
+                <Field
+                  label={n2b ? `Recipient on ${route.base.name}` : `Recipient on ${network.name}`}
+                  aside={verifyingRecipient ? 'checking…' : undefined}
+                  invalid={Boolean(recipientAlert)}
+                >
                   <InputGroup>
                     <InputGroupInput
                       className="font-mono"
@@ -747,12 +829,15 @@ export function BridgeView({ route, facts }: { route: BridgeRoute; facts: ChainF
                     )}
                   </InputGroup>
                 </Field>
-                <FieldError>{recipientError}</FieldError>
-                <p className="mt-1.5 text-[12.5px] text-destructive">
-                  {n2b
-                    ? `Self-custody ${route.base.name} 0x address only. Exchange deposit addresses will lose funds.`
-                    : `${network.name} 0x address only. Do not enter a nu… or exchange address.`}
-                </p>
+                {recipientAlert ? (
+                  <FieldError>{recipientAlert}</FieldError>
+                ) : (
+                  <p className="mt-1.5 text-[12.5px] text-destructive">
+                    {n2b
+                      ? `Self-custody ${route.base.name} 0x address only. Exchange deposit addresses will lose funds.`
+                      : `${network.name} 0x address only. Do not enter a nu… or exchange address.`}
+                  </p>
+                )}
 
                 <AmountField
                   label="Amount"
@@ -780,10 +865,18 @@ export function BridgeView({ route, facts }: { route: BridgeRoute; facts: ChainF
                 <Button
                   type="button"
                   className="w-full"
-                  disabled={busy || switching || (n2b && sender !== '' && numenBridgeFee === undefined)}
+                  disabled={
+                    busy ||
+                    switching ||
+                    (n2b &&
+                      sender !== '' &&
+                      (numenBridgeFee === undefined ||
+                        Boolean(derivedProblem) ||
+                        verifyingRecipient))
+                  }
                   onClick={() => void submit()}
                 >
-                  {(busy || switching) && <Spinner />}
+                  {(busy || switching || (n2b && sender !== '' && verifyingRecipient)) && <Spinner />}
                   {ctaLabel}
                 </Button>
               </CardFooter>

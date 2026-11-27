@@ -2,7 +2,14 @@ import { hexToU8a, u8aToHex } from '@polkadot/util'
 import { createContract } from 'micro-eth-signer/abi.js'
 import { DECIMALS, type BridgeBase, type BridgeRoute, type Network } from '@/chain/config'
 import type { ChainFacts } from '@/chain/types'
-import { isEvmAddress, isSubstrateAddress } from '@/lib/address'
+import {
+  fallbackAccount,
+  isEvmAddress,
+  isSubstrateAddress,
+  reviveAccount,
+  reviveAddress,
+  shorten,
+} from '@/lib/address'
 import { balanceOfCall, readBalance } from './erc20'
 import {
   onNumen,
@@ -91,6 +98,53 @@ export function bridgeRecipientProblem(input: string, route: BridgeRoute): strin
     return 'That is the bridge contract itself. Anything sent there is gone for good'
   }
   return null
+}
+
+export interface DerivedOwner {
+  address: string
+  name?: string | undefined
+}
+
+/**
+ * Finds the wallet's own Numen account whose pallet-revive H160 matches `h160`.
+ * Accounts backed by an EVM key (`evmAddress !== null` or `0xEE×12`-padded) are
+ * skipped because their H160 has a real secp256k1 key on Base.
+ */
+export function findLocalDerivedOwner(
+  h160: string,
+  accounts: readonly { address: string; name: string; evmAddress: string | null }[],
+): DerivedOwner | null {
+  const lower = h160.toLowerCase()
+  for (const account of accounts) {
+    if (account.evmAddress !== null) continue
+    if (!isSubstrateAddress(account.address)) continue
+    if (fallbackAccount(account.address) === account.address) continue
+    if (reviveAddress(account.address).toLowerCase() === lower) {
+      return { address: account.address, name: account.name }
+    }
+  }
+  return null
+}
+
+/**
+ * Rejects an H160 that resolves to a Numen Substrate account rather than an
+ * Ethereum-derived `0xEE×12` account, since no secp256k1 key controls it on Base.
+ */
+export function derivedBaseRecipientProblem(
+  h160: string,
+  owner: DerivedOwner | null,
+  baseName: string,
+  hasSelf: boolean,
+): string | null {
+  if (!owner) return null
+  if (owner.address === reviveAccount(h160)) return null
+  if (owner.name) {
+    const hint = hasSelf
+      ? `Click Self or use a ${baseName} wallet address.`
+      : `Use a ${baseName} wallet address.`
+    return `This 0x belongs to your Numen account ${owner.name} (${shorten(owner.address)}) and has no key on ${baseName}. ${hint}`
+  }
+  return `This 0x belongs to Numen account ${shorten(owner.address)} and has no key on ${baseName}. Use a ${baseName} wallet address.`
 }
 
 /** Most NUMN that can leave the Numen account once bridge fee and gas are kept back. */

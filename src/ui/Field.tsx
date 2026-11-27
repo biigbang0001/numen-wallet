@@ -21,19 +21,22 @@ export const INSIDE = 'w-full justify-between bg-transparent text-[15px]'
 export function Field({
   label,
   aside,
+  invalid = false,
   className,
   children,
 }: {
   label?: string
   aside?: ReactNode
+  invalid?: boolean
   className?: string
   children: ReactNode
 }) {
-  if (!label) return <Box className={cn(BOX, className)}>{children}</Box>
+  const box = cn(BOX, invalid && 'border-destructive focus-within:border-destructive')
+  if (!label) return <Box className={cn(box, className)}>{children}</Box>
 
   return (
     <FieldLabel className={cn('mt-2.5 first:mt-0', className)}>
-      <Box className={BOX}>
+      <Box className={box}>
         <FieldTitle>
           {label}
           {aside && <span className="ml-auto truncate">{aside}</span>}

@@ -6,6 +6,9 @@ const RECIPIENT = '0xc72c05f9A8605F69a05c4F88C386454FC9522778'
 const NUMEN_BRIDGE = '0x0cd52bf83734f86bf3c1e74b702a816001299e96'
 const BASE_TOKEN = '0xc947c4c1aa52d1651cee45d63c7f08aaa140adf3'
 const ALICE = 'nu7SVAyQhPoGBJfFg7di66oYTV2KVBBeCw3Gt9qTRE2zpSUyb'
+const BOB_DERIVED = '0x41dccbd49b26c50d34355ed86ff0fa9e489d1e01'
+const UNSEEN = 'nu3oNksEGXV3Tsr4sBeRUpcfA5zYp4VvZ7t9uKVPMAe2UCo98'
+const UNSEEN_DERIVED = '0x2c53fc945bed8aab1e8da3f22ecca96cd45f8c57'
 const TX_N2B = `0x${'aa'.repeat(32)}`
 const TX_B2N = `0x${'bb'.repeat(32)}`
 const ICON = 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="4" fill="%237084ff"/></svg>'
@@ -236,6 +239,54 @@ test('bridges NUMN from Numen to a Base address and records explorer links acros
   await page.reload()
   await page.getByRole('tab', { name: 'Bridge' }).click()
   await expect(page.getByText(/50 tNUMN/)).toBeVisible()
+})
+
+test('blocks bridging to Base when recipient is a Numen-derived 0x (on-chain or local unactivated)', async ({
+  page,
+}) => {
+  await setupBridge(page)
+
+  // Add an unactivated local Numen watch account (not in chain OriginalAccount)
+  await page.getByRole('button', { name: 'Account', exact: true }).click()
+  await page.getByLabel('Watch only').click()
+  await page.getByLabel('Name').fill('Vault')
+  await page.getByRole('button', { name: 'Address' }).click()
+  await page.getByPlaceholder('nu… or 0x…').fill(UNSEEN)
+  await page.getByRole('option', { name: /Use this address/ }).click()
+  await page.getByRole('button', { name: 'Add', exact: true }).click()
+
+  await page.getByRole('tab', { name: 'Bridge' }).click()
+  const recipient = page.getByLabel('Recipient on Base')
+  const submit = page.getByRole('button', { name: 'Bridge to Base' })
+
+  // 1. On-chain mapped Numen account (BOB in mock OriginalAccount, not in local wallet)
+  await recipient.fill(BOB_DERIVED)
+  await expect(
+    page.getByText(/This 0x belongs to Numen account nu5sKtu…fKcv and has no key on Base/),
+  ).toBeVisible()
+  await expect(submit).toBeDisabled()
+
+  // 2. Unactivated local Numen account (Vault, caught locally even without OriginalAccount)
+  await recipient.fill(UNSEEN_DERIVED.toUpperCase().replace('0X', '0x'))
+  await expect(
+    page.getByText(
+      /This 0x belongs to your Numen account Vault \(nu3oNks…Co98\) and has no key on Base\. Click Self/,
+    ),
+  ).toBeVisible()
+  await expect(submit).toBeDisabled()
+
+  // Swapping to Base -> Numen clears the Base-only derived block
+  await page.getByRole('button', { name: 'Swap direction' }).click()
+  await expect(page.getByText(/has no key on Base/)).toHaveCount(0)
+  await page.getByRole('button', { name: 'Swap direction' }).click()
+  await expect(submit).toBeDisabled()
+
+  // Clicking Self replaces the derived 0x with the real EVM wallet address and unblocks
+  await page.getByRole('button', { name: 'Self' }).click()
+  await expect(recipient).toHaveValue(SENDER)
+  await expect(submit).toBeEnabled()
+
+  expect((await bridgeCalls(page)).some((entry) => entry.method === 'eth_sendTransaction')).toBe(false)
 })
 
 test('switches EVM wallet on Bridge, updates sender and routes the transaction to the picked wallet', async ({
