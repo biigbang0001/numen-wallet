@@ -26,14 +26,14 @@ async function withEvmWallets(page: Page, specs: StubWalletSpec[]) {
           removeListener() {},
           request: async (args: { method: string; params?: unknown }) => {
             calls.push({ rdns: spec.rdns, method: args.method, params: args.params })
+            if (args.method === 'eth_requestAccounts' || args.method === 'eth_accounts') {
+              return spec.accounts ?? ['0x1234567890abcdef1234567890abcdef12345678']
+            }
             if (spec.outcome === 'reject') {
               throw Object.assign(new Error('User rejected'), { code: 4001 })
             }
             if (spec.outcome === 'fail') {
               throw new Error('Could not fetch chain ID. Is your RPC URL correct?')
-            }
-            if (args.method === 'eth_requestAccounts' || args.method === 'eth_accounts') {
-              return spec.accounts ?? ['0x1234567890abcdef1234567890abcdef12345678']
             }
             // Numen Local, so nothing asks the wallet to switch chains
             if (args.method === 'eth_chainId') return '0x4e306'
@@ -78,9 +78,16 @@ const calls = (page: Page) =>
         .__calls,
   )
 
-/** Opens the header EVM wallet menu and triggers adding the active network. */
-async function addFromHeader(page: Page, walletName = 'MetaMask', networkName?: string) {
-  await page.getByRole('button', { name: walletName }).click()
+const card = (page: Page, name: string) => page.locator('article').filter({ hasText: name })
+
+/** Opens an EVM account card's menu and triggers adding the active network. */
+async function addFromCard(
+  page: Page,
+  cardName = 'MetaMask',
+  walletName = cardName,
+  networkName?: string,
+) {
+  await card(page, cardName).getByRole('button', { name: 'Account menu' }).click()
   const label = networkName ? `Add ${networkName} to ${walletName}` : new RegExp(`^Add .* to ${walletName}$`)
   await page.getByRole('menuitem', { name: label }).click()
 }
@@ -133,26 +140,43 @@ async function watching(
   await page.reload()
 }
 
-test('the button stays away when no EIP-6963 wallet announces', async ({ page }) => {
-  await page.goto('/')
-  await expect(page.getByRole('button', { name: 'MetaMask' })).toHaveCount(0)
+const VAULT = 'nu32czLMgUWfEXJgQPyWH3AMdjXbaBoqghDwtJbhaJf9UJJ5U'
+
+/** Its public key, which is what the EVM side is handed as the destination. */
+const VAULT_KEY = '1111111111111111111111111111111111111111111111111111111111111111'
+
+/** The address the stubbed EVM wallet holds. */
+const EVM = '0x1234567890abcdef1234567890abcdef12345678'
+
+/** The account an H160 spends from under Frontier. */
+const MIRROR = 'nu2uaQWzSyDzXHrgd78sQL2871qL2LpPU6kHeeb4ETtXfnASg'
+
+/** The account pallet-revive spends EVM from, MIRROR being Frontier's. */
+const MIRROR_REVIVE = 'nu347WpTCXVBp91rqygK1XLhSGitvqc2xfSwTD8YAPqyaNtuu'
+
+test('keeps announced EVM wallets out of the header', async ({ page }) => {
+  await withEvmWallet(page)
+  await expect(page.getByRole('banner').getByRole('button', { name: 'MetaMask' })).toHaveCount(0)
 })
 
-test('hands the selected wallet the network Numen Wallet is pointed at', async ({ page }) => {
+test('hands the card wallet the network Numen Wallet is pointed at', async ({ page }) => {
   await withEvmWallet(page)
-  await addFromHeader(page, 'MetaMask', 'Numen Local')
+  await watching(page, [], { evmWallets: ['io.metamask'] })
+  await addFromCard(page, 'MetaMask', 'MetaMask', 'Numen Local')
   await expect(page.getByText('Numen Local added to MetaMask')).toBeVisible()
 
-  const [call] = (await calls(page)) as unknown as Array<{
-    method: string
-    params: Array<{
-      chainId: string
-      chainName: string
-      nativeCurrency: { symbol: string; decimals: number }
-      rpcUrls: string[]
-      blockExplorerUrls: string[]
+  const call = (
+    (await calls(page)) as unknown as Array<{
+      method: string
+      params: Array<{
+        chainId: string
+        chainName: string
+        nativeCurrency: { symbol: string; decimals: number }
+        rpcUrls: string[]
+        blockExplorerUrls: string[]
+      }>
     }>
-  }>
+  ).find((entry) => entry.method === 'wallet_addEthereumChain')
 
   expect(call?.method).toBe('wallet_addEthereumChain')
   expect(parseInt(call!.params[0]!.chainId, 16)).toBe(320262)
@@ -168,13 +192,17 @@ test('hands the selected wallet the network Numen Wallet is pointed at', async (
 
 test('follows the endpoint picker', async ({ page }) => {
   await withEvmWallet(page)
+  await watching(page, [], { evmWallets: ['io.metamask'] })
   await page.getByRole('combobox', { name: 'RPC endpoint' }).click()
   await page.getByRole('option', { name: 'Numen', exact: true }).click()
-  await addFromHeader(page, 'MetaMask', 'Numen')
+  await addFromCard(page, 'MetaMask', 'MetaMask', 'Numen')
 
-  const [call] = (await calls(page)) as unknown as Array<{
-    params: Array<{ chainId: string; rpcUrls: string[]; blockExplorerUrls: string[] }>
-  }>
+  const call = (
+    (await calls(page)) as unknown as Array<{
+      method: string
+      params: Array<{ chainId: string; rpcUrls: string[]; blockExplorerUrls: string[] }>
+    }>
+  ).find((entry) => entry.method === 'wallet_addEthereumChain')
   // The endpoint follows the picker, the chain id follows whatever chain
   // answers there, which for the mock is the same chain as before
   expect(parseInt(call!.params[0]!.chainId, 16)).toBe(320262)
@@ -184,7 +212,8 @@ test('follows the endpoint picker', async ({ page }) => {
 
 test('says nothing when the user clicks the prompt away', async ({ page }) => {
   await withEvmWallet(page, 'reject')
-  await addFromHeader(page)
+  await watching(page, [], { evmWallets: ['io.metamask'] })
+  await addFromCard(page)
 
   // Nothing is announced at all, since walking away is not a failure
   await expect(page.locator('[data-sonner-toast]')).toHaveCount(0)
@@ -192,48 +221,26 @@ test('says nothing when the user clicks the prompt away', async ({ page }) => {
 
 test('repeats the reason the wallet gives for turning the network down', async ({ page }) => {
   await withEvmWallet(page, 'fail')
-  await addFromHeader(page)
+  await watching(page, [], { evmWallets: ['io.metamask'] })
+  await addFromCard(page)
 
   await expect(page.getByText(/Could not fetch chain ID/)).toBeVisible()
 })
 
-test('switches between announced EVM wallets in the header and remembers the choice', async ({ page }) => {
+test('routes adding the network to the wallet bound to that card', async ({ page }) => {
   await withEvmWallets(page, [
     { uuid: 'u-1', name: 'MetaMask', rdns: 'io.metamask', accounts: [EVM] },
     { uuid: 'u-2', name: 'Rabby Wallet', rdns: 'io.rabby', accounts: [EVM2] },
   ])
+  await watching(page, [], { evmWallets: ['io.metamask', 'io.rabby'] })
 
-  await page.getByRole('button', { name: 'MetaMask' }).click()
-  await page.getByRole('menuitem', { name: 'Rabby Wallet' }).click()
-  await expect(page.getByRole('button', { name: 'Rabby Wallet' })).toBeVisible()
-
-  await addFromHeader(page, 'Rabby Wallet', 'Numen Local')
+  await addFromCard(page, 'Rabby Wallet', 'Rabby Wallet', 'Numen Local')
   await expect(page.getByText('Numen Local added to Rabby Wallet')).toBeVisible()
 
-  const asked = await calls(page)
-  expect(asked).toHaveLength(1)
-  expect(asked[0]?.rdns).toBe('io.rabby')
-  expect(asked[0]?.method).toBe('wallet_addEthereumChain')
-
-  await page.reload()
-  await expect(page.getByRole('button', { name: 'Rabby Wallet' })).toBeVisible()
+  const added = (await calls(page)).filter((entry) => entry.method === 'wallet_addEthereumChain')
+  expect(added).toHaveLength(1)
+  expect(added[0]?.rdns).toBe('io.rabby')
 })
-
-const VAULT = 'nu32czLMgUWfEXJgQPyWH3AMdjXbaBoqghDwtJbhaJf9UJJ5U'
-
-/** Its public key, which is what the EVM side is handed as the destination. */
-const VAULT_KEY = '1111111111111111111111111111111111111111111111111111111111111111'
-
-/** The address the stubbed EVM wallet holds. */
-const EVM = '0x1234567890abcdef1234567890abcdef12345678'
-
-/** The account an H160 spends from under Frontier. */
-const MIRROR = 'nu2uaQWzSyDzXHrgd78sQL2871qL2LpPU6kHeeb4ETtXfnASg'
-
-/** The account pallet-revive spends EVM from, MIRROR being Frontier's. */
-const MIRROR_REVIVE = 'nu347WpTCXVBp91rqygK1XLhSGitvqc2xfSwTD8YAPqyaNtuu'
-
-const card = (page: Page, name: string) => page.locator('article').filter({ hasText: name })
 
 test('connects an EVM wallet via Browser extension, reconnects on reload, and binds Send to it', async ({
   page,
@@ -250,9 +257,6 @@ test('connects an EVM wallet via Browser extension, reconnects on reload, and bi
   await expect(rabbyCard.getByText('extension', { exact: true })).toBeVisible()
   await expect(rabbyCard.getByRole('button', { name: 'Send' })).toBeEnabled()
 
-  // Switch the header pill back to MetaMask and reload to verify silent reconnect + card binding
-  await page.getByRole('button', { name: 'Rabby Wallet' }).click()
-  await page.getByRole('menuitem', { name: 'MetaMask' }).click()
   await page.reload()
   await expect(rabbyCard).toBeVisible()
 
@@ -282,6 +286,9 @@ test('keeps Send disabled on both the card and Token balances for a watched 0x a
   const watchedCard = card(page, 'Watched 0x')
   await expect(watchedCard.getByText('watch', { exact: true })).toBeVisible()
   await expect(watchedCard.getByRole('button', { name: 'Send' })).toBeDisabled()
+  await watchedCard.getByRole('button', { name: 'Account menu' }).click()
+  await expect(page.getByRole('menuitem', { name: /^Add .* to MetaMask$/ })).toHaveCount(0)
+  await page.keyboard.press('Escape')
 
   const balances = await tokenBalances(page, 'Watched 0x')
   await expect(balances.getByText('Mock Dollar')).toBeVisible()

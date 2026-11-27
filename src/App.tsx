@@ -6,8 +6,6 @@ import { useChain } from '@/chain/provider'
 import { useBalances, useFacts, useHead, useReach } from '@/chain/queries'
 import { quality, type Quality } from '@/chain/reach'
 import { lockedOf, totalOf } from '@/chain/types'
-import { addNetwork, pickEvmWallet, refusalMessage, useEvmWallet, useEvmWallets, wasRejected } from '@/evm/wallet'
-import { WalletIcon } from '@/evm/WalletControls'
 import { isEvmAddress } from '@/lib/address'
 import { formatAmount } from '@/lib/balance'
 import { LINK_PARAMS, readLink } from '@/lib/link'
@@ -19,7 +17,6 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '
 import { CAPTION } from '@/components/ui/field'
 import { Footer } from '@/ui/Footer'
 import {
-  Check,
   History,
   type LucideIcon,
   Plus,
@@ -30,7 +27,6 @@ import {
   SignalMedium,
   SignalZero,
 } from 'lucide-react'
-import { Menu } from '@/ui/Menu'
 import { ConfirmModal, PromptModal } from '@/ui/PromptModal'
 import { FormScope, useDialog } from '@/ui/reopen'
 import { Select } from '@/ui/Select'
@@ -193,60 +189,6 @@ function ActivityButton() {
   )
 }
 
-/**
- * The pill names the EVM wallet that signs. Its menu swaps it or adds Numen to
- * it, so Numen Wallet never carries a second signing stack.
- */
-function EvmWalletButton() {
-  const { network } = useChain()
-  const { data: facts } = useFacts()
-  const wallets = useEvmWallets()
-  const wallet = useEvmWallet()
-  if (!wallet || !facts) return null
-
-  const add = () =>
-    addNetwork(wallet, network, facts).then(
-      () => toast(`${network.name} added to ${wallet.info.name}`),
-      (error: unknown) => {
-        if (!wasRejected(error)) toastProblem(refusalMessage(error, wallet, network))
-      },
-    )
-
-  return (
-    <Menu
-      label="EVM wallet"
-      trigger={
-        <ToolButton
-          icon={<WalletIcon wallet={wallet} className="size-4" />}
-          label={wallet.info.name}
-          narrow
-          muted
-        />
-      }
-      sections={[
-        {
-          label: 'Sign with',
-          items: wallets.map((each) => ({
-            label: each.info.name,
-            icon: <WalletIcon wallet={each} />,
-            aside: each === wallet && <Check className="size-3.5 text-foreground" />,
-            onSelect: () => pickEvmWallet(each),
-          })),
-        },
-        {
-          items: [
-            {
-              label: `Add ${network.name} to ${wallet.info.name}`,
-              icon: <Plus className="size-4" />,
-              onSelect: add,
-            },
-          ],
-        },
-      ]}
-    />
-  )
-}
-
 type View = 'accounts' | 'governance' | 'bridge'
 
 /**
@@ -374,7 +316,6 @@ export function App() {
 
           <TabBar options={views} />
           <ActivityButton />
-          <EvmWalletButton />
         </div>
       </header>
 

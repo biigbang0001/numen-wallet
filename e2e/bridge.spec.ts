@@ -254,7 +254,8 @@ test('switches EVM wallet on Bridge, updates sender and routes the transaction t
   await page.getByRole('option', { name: 'Rabby Wallet' }).click()
 
   await expect(page.getByText('0x9e4c…2a3b')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Rabby Wallet' })).toBeVisible()
+  await expect(page.getByRole('combobox', { name: 'Signer' })).toContainText('Rabby Wallet')
+  await expect(page.getByText('Rabby Wallet on Numen Local')).toBeVisible()
 
   await page.getByLabel('Recipient on Base').fill(RECIPIENT)
   await page.getByPlaceholder('0.0').fill('25')

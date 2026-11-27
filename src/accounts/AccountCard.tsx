@@ -5,7 +5,7 @@ import type { AccountBalance } from '@/chain/types'
 import { lockedOf, totalOf, ZERO_BALANCE } from '@/chain/types'
 import { backing, labelOf, pendingWith, seatOf, type Standing } from '@/chain/identity'
 import { IdentityVerdict } from './IdentityVerdict'
-import { useClaimable, useRegistrars, useStanding, useStranded, useSymbol } from '@/chain/queries'
+import { useClaimable, useFacts, useRegistrars, useStanding, useStranded, useSymbol } from '@/chain/queries'
 import { shorten } from '@/lib/address'
 import { formatAmount } from '@/lib/balance'
 import { useChain } from '@/chain/provider'
@@ -29,6 +29,7 @@ import {
   Users,
   Pencil,
   PiggyBank,
+  Plus,
   Waypoints,
   Puzzle,
   Download,
@@ -42,9 +43,9 @@ import { ClaimNotice } from '@/ui/ClaimNotice'
 import { Identicon } from '@/ui/Identicon'
 import { Menu, type MenuSection } from '@/ui/Menu'
 import { Tip } from '@/ui/Tip'
-import { toastProblem } from '@/ui/Toast'
+import { toast, toastProblem } from '@/ui/Toast'
 import { WalletIcon } from '@/evm/WalletControls'
-import { useEvmWallets } from '@/evm/wallet'
+import { addNetwork, refusalMessage, useEvmWallets, wasRejected } from '@/evm/wallet'
 import { useClaim } from './Authorize'
 import { useSessionStore } from './session'
 import { CANNOT_SEND, canSend, signsAlone, type Account } from './types'
@@ -248,6 +249,7 @@ function CardBody({
 }: CardProps) {
   const { network, evm } = useChain()
   const evmWallets = useEvmWallets()
+  const { data: facts } = useFacts()
   const symbol = useSymbol()
   const { data: standing } = useStanding(account.address)
   const { data: registrars } = useRegistrars()
@@ -284,6 +286,16 @@ function CardBody({
   const seat = seatOf(registrars ?? [], account.address)
 
   const ask = (action: CardAction) => () => open(action, account)
+
+  const addChain = () => {
+    if (!evmWallet || !facts) return
+    addNetwork(evmWallet, network, facts).then(
+      () => toast(`${network.name} added to ${evmWallet.info.name}`),
+      (error: unknown) => {
+        if (!wasRejected(error)) toastProblem(refusalMessage(error, evmWallet, network))
+      },
+    )
+  }
 
   // Everything the chain records about who holds this account, its own and
   // anybody else's. An account with none of it gets no heading for it
@@ -330,6 +342,15 @@ function CardBody({
       // The set-once key admin sits above what gets done over and over
       items: [
         { label: 'Rename this account', icon: <Pencil />, onSelect: ask('renameAccount') },
+        ...(viaEvm && evmWallet && facts
+          ? [
+              {
+                label: `Add ${network.name} to ${evmWallet.info.name}`,
+                icon: <Plus />,
+                onSelect: addChain,
+              },
+            ]
+          : []),
         ...(local
           ? [
               {

@@ -2,13 +2,8 @@ import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode } from 'reac
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/cn'
 
-const Disc = ({ icon, muted = false }: { icon: ReactNode; muted?: boolean }) => (
-  <span
-    className={cn(
-      'grid size-7 shrink-0 place-items-center rounded-full',
-      muted ? 'bg-muted' : 'bg-primary text-primary-foreground',
-    )}
-  >
+const Disc = ({ icon }: { icon: ReactNode }) => (
+  <span className="grid size-7 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground">
     {icon}
   </span>
 )
@@ -18,19 +13,10 @@ interface ToolButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   label: string
   /** Only the glyph on a phone, where the header has no room for the word. */
   narrow?: boolean
-  /** Neutral disc for full-colour marks that clash with the brand tint. */
-  muted?: boolean
 }
 
 /** A pill for something to do, its glyph on a disc. */
-export function ToolButton({
-  icon,
-  label,
-  narrow = false,
-  muted = false,
-  className,
-  ...props
-}: ToolButtonProps) {
+export function ToolButton({ icon, label, narrow = false, className, ...props }: ToolButtonProps) {
   return (
     <Button
       type="button"
@@ -39,7 +25,7 @@ export function ToolButton({
       {...props}
       className={cn(narrow && 'max-[560px]:pr-1', className)}
     >
-      <Disc icon={icon} muted={muted} />
+      <Disc icon={icon} />
       <span className={cn(narrow && 'max-[560px]:sr-only')}>{label}</span>
     </Button>
   )
