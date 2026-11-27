@@ -375,7 +375,7 @@ describe('governance', () => {
     expect(submissionDeposit).toBeGreaterThan(0n)
   })
 
-  it('carries the evm facts the metamask flow builds on', async () => {
+  it('carries the evm facts the EVM wallet flow builds on', async () => {
     const { symbol, evmChainId, balancesErc20 } = await repository.facts()
 
     expect(symbol).toMatch(/\S/)

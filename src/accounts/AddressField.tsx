@@ -23,7 +23,7 @@ import { useAccountsStore } from './store'
 
 /**
  * Anything worth offering by name. Accounts are the usual case, but a proxy, a
- * registrar and an address MetaMask holds are each a name over an address too.
+ * registrar and an address an EVM wallet holds are each a name over an address too.
  */
 export interface Pickable {
   address: string
@@ -152,8 +152,8 @@ export function AddressField<T extends Pickable>({
   evm?: boolean
   /**
    * Hands an H160 on as typed, for a caller that decides what it stands for.
-   * The watch form is one. Only the H160 tells an address MetaMask holds from
-   * the Numen account it spends from.
+   * The watch form is one. Only the H160 tells an address an EVM wallet holds
+   * from the Numen account it spends from.
    */
   verbatim?: boolean
   placeholder?: string

@@ -478,7 +478,7 @@ export interface ChainFacts {
   symbol: string
   /** Hash of block zero, which names the chain whichever endpoint serves it. */
   genesis: string
-  /** Chain id the EVM side answers with. MetaMask signs against it. */
+  /** Chain id the EVM side answers with. Browser EVM wallets sign against it. */
   evmChainId: number
   /** EVM address of the native balance ERC20 facade. A withdrawal is a call to it. */
   balancesErc20: string

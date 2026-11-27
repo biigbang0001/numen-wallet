@@ -2,14 +2,15 @@ import { useEffect, useState } from 'react'
 import { useChain } from '@/chain/provider'
 import { useBalances, useEvmAccount, useFacts } from '@/chain/queries'
 import { totalOf, type Holding } from '@/chain/types'
+import { EvmSignerField } from '@/evm/WalletControls'
 import {
   evmAccounts,
-  metaMask,
   sendToken,
+  useEvmWallet,
   wasRejected,
   withdrawFee,
   withdrawToSubstrate,
-} from '@/evm/metamask'
+} from '@/evm/wallet'
 import { cn } from '@/lib/cn'
 import { publicKeyOf, shorten } from '@/lib/address'
 import { amountProblem, formatAmount, parseAmount } from '@/lib/balance'
@@ -27,10 +28,10 @@ const NONE: Holding[] = []
 /**
  * An EVM address spends from a substrate account derived from it, and nobody
  * holds a key to that account. So whatever leaves it is a call the EVM
- * side signs, and MetaMask is what signs it. The wallet only writes the call
- * down. The coin goes back to a Numen account and a token to another H160.
+ * side signs, and a browser wallet is what signs it. Numen Wallet only writes
+ * the call down. The coin goes back to a Numen account and a token to another H160.
  */
-export function MetaMaskSendModal({
+export function EvmSendModal({
   source,
   accounts,
   initial,
@@ -45,6 +46,7 @@ export function MetaMaskSendModal({
 }) {
   const { network } = useChain()
   const { data: facts } = useFacts()
+  const wallet = useEvmWallet()
   // Until the chain answers, the holding the dialog opened with stands in for it
   const holdings = useHoldings(source) ?? (initial ? [initial] : NONE)
   const [held, setHeld] = useState<string[]>([])
@@ -57,12 +59,26 @@ export function MetaMaskSendModal({
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
-    evmAccounts().then(setHeld, () => setError('MetaMask would not say which accounts it holds'))
-  }, [])
+    setHeld([])
+    setError('')
+    if (!wallet) return
+    let active = true
+    evmAccounts(wallet).then(
+      (list) => {
+        if (active) setHeld(list)
+      },
+      () => {
+        if (active) setError(`${wallet.info.name} would not say which accounts it holds`)
+      },
+    )
+    return () => {
+      active = false
+    }
+  }, [wallet])
 
   const token = holdings.find((entry) => entry.token.address === picked)
-  // The EVM address and the account it spends from are one balance, so the
-  // wallet can read what is there without asking MetaMask
+  // The EVM address and the account it spends from are one balance, so Numen
+  // Wallet can read what is there without asking the signer
   const { data: mirror } = useEvmAccount(source)
   const balances = useBalances(mirror ? [mirror] : [])
   const balance = mirror ? balances[mirror] : undefined
@@ -74,18 +90,30 @@ export function MetaMaskSendModal({
   const itself = mirror === to
   const target = recipient.trim()
   const ready = token ? tokenReaches(source, token.token.address, target) : to !== '' && !itself
-  // The signature comes from MetaMask, so an address it has not been let into
-  // is one nothing here can spend from
+  // The signature comes from the EVM wallet, so an address it has not been let
+  // into is one nothing here can spend from
   const signable = held.some((entry) => entry.toLowerCase() === source.toLowerCase())
   // Gas is taken from the balance being moved, so the most that can go is what
   // is left after it. A MAX that spends the lot is a transfer that always fails
   const sendable = fee !== null && movable > fee ? movable - fee : 0n
 
   useEffect(() => {
+    setFee(null)
     // Nothing to price when the call is never going out
-    if (!to || itself || !facts) return
-    withdrawFee(network, facts, source, publicKeyOf(to)).then(setFee, () => setFee(null))
-  }, [network, source, itself, to, facts])
+    if (!to || itself || !facts || !wallet) return
+    let active = true
+    withdrawFee(wallet, network, facts, source, publicKeyOf(to)).then(
+      (quoted) => {
+        if (active) setFee(quoted)
+      },
+      () => {
+        if (active) setFee(null)
+      },
+    )
+    return () => {
+      active = false
+    }
+  }, [wallet, network, source, itself, to, facts])
 
   const send = () => {
     setError('')
@@ -101,32 +129,32 @@ export function MetaMaskSendModal({
       setError('More than that address can send')
       return false
     }
-    if (!facts) return false
+    if (!facts || !wallet) return false
 
     setBusy(true)
     const sending = token
-      ? sendToken(network, facts, source, token.token.address, target, planck)
-      : withdrawToSubstrate(network, facts, source, publicKeyOf(to), planck)
+      ? sendToken(wallet, network, facts, source, token.token.address, target, planck)
+      : withdrawToSubstrate(wallet, network, facts, source, publicKeyOf(to), planck)
     sending.then(
       () => {
-        toast('MetaMask is sending it')
+        toast(`${wallet.info.name} is sending it`)
         onClose()
       },
       (problem: unknown) => {
         setBusy(false)
         if (wasRejected(problem)) return
-        toastProblem(problem instanceof Error ? problem.message : 'MetaMask turned it down')
+        toastProblem(problem instanceof Error ? problem.message : `${wallet.info.name} turned it down`)
       },
     )
     return false
   }
 
-  if (metaMask() === null) {
+  if (!wallet) {
     return (
-      <Modal title="Send from MetaMask" submitLabel="Done" cancelLabel={null} onClose={onClose}>
+      <Modal title="Send from EVM" submitLabel="Done" cancelLabel={null} onClose={onClose}>
         <p className={LEDE}>
-          No MetaMask on this browser. It holds the key to the EVM address, so nothing here can
-          move those funds without it.
+          No EVM wallet on this browser. The key to the EVM address lives in one, so nothing here
+          can move those funds without it.
         </p>
       </Modal>
     )
@@ -134,15 +162,17 @@ export function MetaMaskSendModal({
 
   return (
     <Modal
-      title="Send from MetaMask"
-      submitLabel="Ask MetaMask"
+      title="Send from EVM"
+      submitLabel={`Ask ${wallet.info.name}`}
       busy={busy}
       disabled={!signable || !ready || !facts}
       onClose={onClose}
       onSubmit={send}
     >
-      {/* MetaMask holds this address, so it is not one of the wallet's accounts
-          and the box takes a list of its own */}
+      <EvmSignerField />
+
+      {/* The EVM wallet holds this address, not Numen Wallet, so the box takes a
+          list of its own */}
       <AddressField
         label="From"
         value={source}
@@ -153,7 +183,7 @@ export function MetaMaskSendModal({
       />
       {held.length > 0 && !signable && (
         <p className="mt-1.5 text-[12.5px] text-destructive">
-          MetaMask has not been let into this address, so nothing here can move what sits there
+          {wallet.info.name} has not been let into this address, so nothing here can move what sits there
         </p>
       )}
 

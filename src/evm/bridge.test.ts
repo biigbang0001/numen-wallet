@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { BRIDGES, NETWORKS, UNIT } from '@/chain/config'
 import { createMockRepository } from '@/chain/mock'
 import {
@@ -16,6 +16,7 @@ import {
   transferRemoteCall,
   watchBaseToken,
 } from './bridge'
+import type { EvmWallet } from './wallet'
 
 const MAINNET = BRIDGES[32026]!
 const ALICE = 'nu7SVAyQhPoGBJfFg7di66oYTV2KVBBeCw3Gt9qTRE2zpSUyb'
@@ -80,34 +81,38 @@ describe('maxNumenBridgeable boundary arithmetic', () => {
   })
 })
 
-describe('MetaMask provider bridge interactions', () => {
-  afterEach(() => {
-    delete (globalThis as { ethereum?: unknown }).ethereum
-  })
-
-  const stubMetaMask = (
+describe('EVM wallet provider bridge interactions', () => {
+  const stubWallet = (
     handler: (args: { method: string; params?: unknown }) => unknown | Promise<unknown>,
   ) => {
     const asked: { method: string; params?: unknown }[] = []
-    ;(globalThis as { ethereum?: unknown }).ethereum = {
-      async request(args: { method: string; params?: unknown }) {
-        asked.push(args)
-        return await handler(args)
+    const wallet: EvmWallet = {
+      info: {
+        uuid: '11111111-1111-1111-1111-111111111111',
+        name: 'Stub Wallet',
+        icon: 'data:image/svg+xml,<svg/>',
+        rdns: 'io.stub',
+      },
+      provider: {
+        async request(args: { method: string; params?: unknown }) {
+          asked.push(args)
+          return await handler(args)
+        },
       },
     }
-    return asked
+    return { wallet, asked }
   }
 
-  it('leaves MetaMask alone when already on Base', async () => {
-    const asked = stubMetaMask(({ method }) => (method === 'eth_chainId' ? '0x2105' : null))
+  it('leaves the wallet alone when already on Base', async () => {
+    const { wallet, asked } = stubWallet(({ method }) => (method === 'eth_chainId' ? '0x2105' : null))
 
-    await ensureBase(MAINNET.base)
+    await ensureBase(wallet, MAINNET.base)
 
     expect(asked.map((entry) => entry.method)).toEqual(['eth_chainId'])
   })
 
   it('adds Base when wallet_switchEthereumChain reports 4902', async () => {
-    const asked = stubMetaMask(({ method }) => {
+    const { wallet, asked } = stubWallet(({ method }) => {
       if (method === 'eth_chainId') return '0x7d1a'
       if (method === 'wallet_switchEthereumChain') {
         throw Object.assign(new Error('Unrecognized chain'), {
@@ -117,7 +122,7 @@ describe('MetaMask provider bridge interactions', () => {
       return null
     })
 
-    await ensureBase(MAINNET.base)
+    await ensureBase(wallet, MAINNET.base)
 
     expect(asked.map((entry) => entry.method)).toEqual([
       'eth_chainId',
@@ -128,7 +133,7 @@ describe('MetaMask provider bridge interactions', () => {
   })
 
   it('does not fall back to wallet_addEthereumChain when the user rejects switching', async () => {
-    const asked = stubMetaMask(({ method }) => {
+    const { wallet, asked } = stubWallet(({ method }) => {
       if (method === 'eth_chainId') return '0x7d1a'
       if (method === 'wallet_switchEthereumChain') {
         throw Object.assign(new Error('User rejected'), { code: 4001 })
@@ -136,15 +141,15 @@ describe('MetaMask provider bridge interactions', () => {
       return null
     })
 
-    await expect(ensureBase(MAINNET.base)).rejects.toThrow('User rejected')
+    await expect(ensureBase(wallet, MAINNET.base)).rejects.toThrow('User rejected')
     expect(asked.some((entry) => entry.method === 'wallet_addEthereumChain')).toBe(false)
   })
 
   // ABI-encoded string "NUMN"
   const ENCODED_NUMN = `0x${'20'.padStart(64, '0')}${'4'.padStart(64, '0')}${'4e554d4e'.padEnd(64, '0')}`
 
-  it('reads the on-chain symbol on Base before asking MetaMask to watch the synthetic token', async () => {
-    const asked = stubMetaMask(({ method, params }) => {
+  it('reads the on-chain symbol on Base before asking the wallet to watch the synthetic token', async () => {
+    const { wallet, asked } = stubWallet(({ method, params }) => {
       if (method === 'eth_chainId') return '0x7d1a'
       if (method === 'eth_call') {
         const [{ data }] = params as [{ data: string }]
@@ -154,7 +159,7 @@ describe('MetaMask provider bridge interactions', () => {
       return null
     })
 
-    const symbol = await watchBaseToken(MAINNET.base)
+    const symbol = await watchBaseToken(wallet, MAINNET.base)
 
     expect(symbol).toBe('NUMN')
     expect(asked.map((entry) => entry.method)).toEqual([
@@ -176,7 +181,7 @@ describe('MetaMask provider bridge interactions', () => {
   it('reads Base token symbol, balance, ETH balance and fee in parallel', async () => {
     const tokenBal = 250n * UNIT
     const ethBal = 15n * 10n ** 14n
-    stubMetaMask(({ method, params }) => {
+    const { wallet } = stubWallet(({ method, params }) => {
       if (method === 'eth_getBalance') return `0x${ethBal.toString(16)}`
       if (method === 'eth_call') {
         const [{ data }] = params as [{ data: string }]
@@ -187,29 +192,29 @@ describe('MetaMask provider bridge interactions', () => {
       return null
     })
 
-    const state = await readBaseState(MAINNET.base, MAINNET.numenDomain, SENDER)
+    const state = await readBaseState(wallet, MAINNET.base, MAINNET.numenDomain, SENDER)
 
     expect(state).toEqual({ symbol: 'NUMN', tokenBalance: tokenBal, ethBalance: ethBal, fee: 0n })
   })
 
   it('returns null without prompting a chain switch when estimating Numen gas from another chain', async () => {
-    const asked = stubMetaMask(({ method }) => (method === 'eth_chainId' ? '0x2105' : null))
+    const { wallet, asked } = stubWallet(({ method }) => (method === 'eth_chainId' ? '0x2105' : null))
 
-    const gas = await estimateNumenBridgeGas(MAINNET, SENDER, RECIPIENT, 10n * UNIT)
+    const gas = await estimateNumenBridgeGas(wallet, MAINNET, SENDER, RECIPIENT, 10n * UNIT)
 
     expect(gas).toBeNull()
     expect(asked.map((entry) => entry.method)).toEqual(['eth_chainId'])
   })
 
-  it('adds 20% headroom to Numen gas estimate when MetaMask is on Numen', async () => {
-    stubMetaMask(({ method }) => {
+  it('adds 20% headroom to Numen gas estimate when the wallet is on Numen', async () => {
+    const { wallet } = stubWallet(({ method }) => {
       if (method === 'eth_chainId') return '0x7d1a'
       if (method === 'eth_estimateGas') return '0x186a0' // 100,000
       if (method === 'eth_gasPrice') return '0x746a528800' // 500 gwei
       return null
     })
 
-    const gas = await estimateNumenBridgeGas(MAINNET, SENDER, RECIPIENT, 10n * UNIT)
+    const gas = await estimateNumenBridgeGas(wallet, MAINNET, SENDER, RECIPIENT, 10n * UNIT)
 
     expect(gas).toBe((100_000n * 500_000_000_000n * 12n) / 10n)
   })
@@ -217,7 +222,7 @@ describe('MetaMask provider bridge interactions', () => {
   it('sends amount + protocolFee as value when bridging from Numen to Base', async () => {
     const facts = await createMockRepository('revive', 32026).facts()
     const txHash = `0x${'aa'.repeat(32)}`
-    const asked = stubMetaMask(({ method }) => {
+    const { wallet, asked } = stubWallet(({ method }) => {
       if (method === 'eth_chainId') return '0x7d1a'
       if (method === 'eth_sendTransaction') return txHash
       return null
@@ -225,7 +230,7 @@ describe('MetaMask provider bridge interactions', () => {
 
     const amount = 50n * UNIT
     const fee = 10n * UNIT
-    const hash = await bridgeToBase(NETWORKS.mainnet, facts, MAINNET, SENDER, RECIPIENT, amount, fee)
+    const hash = await bridgeToBase(wallet, NETWORKS.mainnet, facts, MAINNET, SENDER, RECIPIENT, amount, fee)
 
     expect(hash).toBe(txHash)
     const sent = asked.find((entry) => entry.method === 'eth_sendTransaction')
@@ -241,15 +246,15 @@ describe('MetaMask provider bridge interactions', () => {
 
   it('omits value when Base protocol fee is 0 and sends value when non-zero', async () => {
     const txHash = `0x${'bb'.repeat(32)}`
-    const asked = stubMetaMask(({ method }) => {
+    const { wallet, asked } = stubWallet(({ method }) => {
       if (method === 'eth_chainId') return '0x2105'
       if (method === 'eth_sendTransaction') return txHash
       return null
     })
 
     const amount = 25n * UNIT
-    expect(await bridgeToNumen(MAINNET, SENDER, RECIPIENT, amount, 0n)).toBe(txHash)
-    expect(await bridgeToNumen(MAINNET, SENDER, RECIPIENT, amount, 1000n)).toBe(txHash)
+    expect(await bridgeToNumen(wallet, MAINNET, SENDER, RECIPIENT, amount, 0n)).toBe(txHash)
+    expect(await bridgeToNumen(wallet, MAINNET, SENDER, RECIPIENT, amount, 1000n)).toBe(txHash)
 
     const sends = asked.filter((entry) => entry.method === 'eth_sendTransaction')
     expect(sends[0]?.params).toEqual([

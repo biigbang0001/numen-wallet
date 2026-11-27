@@ -6,7 +6,8 @@ import { useChain } from '@/chain/provider'
 import { useBalances, useFacts, useHead, useReach } from '@/chain/queries'
 import { quality, type Quality } from '@/chain/reach'
 import { lockedOf, totalOf } from '@/chain/types'
-import { addToMetaMask, metaMask, refusalMessage, wasRejected } from '@/evm/metamask'
+import { addNetwork, pickEvmWallet, refusalMessage, useEvmWallet, useEvmWallets, wasRejected } from '@/evm/wallet'
+import { WalletIcon } from '@/evm/WalletControls'
 import { isEvmAddress } from '@/lib/address'
 import { formatAmount } from '@/lib/balance'
 import { LINK_PARAMS, readLink } from '@/lib/link'
@@ -17,8 +18,8 @@ import { Button } from '@/components/ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { CAPTION } from '@/components/ui/field'
 import { Footer } from '@/ui/Footer'
-import WalletMetamask from '@web3icons/react/icons/wallets/WalletMetamask'
 import {
+  Check,
   History,
   type LucideIcon,
   Plus,
@@ -29,6 +30,7 @@ import {
   SignalMedium,
   SignalZero,
 } from 'lucide-react'
+import { Menu } from '@/ui/Menu'
 import { ConfirmModal, PromptModal } from '@/ui/PromptModal'
 import { FormScope, useDialog } from '@/ui/reopen'
 import { Select } from '@/ui/Select'
@@ -59,7 +61,7 @@ import { ProxiedModal } from '@/accounts/ProxiedModal'
 import { QuitSubModal, SubsModal } from '@/accounts/SubsModal'
 import { SignModal } from '@/accounts/SignModal'
 import { VestingModal } from '@/accounts/VestingModal'
-import { MetaMaskSendModal } from '@/accounts/MetaMaskSendModal'
+import { EvmSendModal } from '@/accounts/EvmSendModal'
 import { TokenBalancesModal } from '@/accounts/TokenBalancesModal'
 import { TokenSendModal } from '@/accounts/TokenSendModal'
 import { ReceiveModal } from '@/accounts/ReceiveModal'
@@ -164,10 +166,6 @@ function EndpointPicker({ onAdd }: { onAdd: () => void }) {
   )
 }
 
-/**
- * The EVM side of Numen is MetaMask's job. One click hands it the network so
- * the wallet never has to carry a second signing stack.
- */
 /** Opens the activity sidebar, counting the failures still waiting there. */
 function ActivityButton() {
   const jobs = useJobsStore((state) => state.jobs)
@@ -195,23 +193,58 @@ function ActivityButton() {
   )
 }
 
-function MetaMaskButton() {
+/**
+ * The pill names the EVM wallet that signs. Its menu swaps it or adds Numen to
+ * it, so Numen Wallet never carries a second signing stack.
+ */
+function EvmWalletButton() {
   const { network } = useChain()
   const { data: facts } = useFacts()
-  const [present, setPresent] = useState(false)
-
-  useEffect(() => setPresent(metaMask() !== null), [])
-  if (!present || !facts) return null
+  const wallets = useEvmWallets()
+  const wallet = useEvmWallet()
+  if (!wallet || !facts) return null
 
   const add = () =>
-    addToMetaMask(network, facts).then(
-      () => toast(`${network.name} added to MetaMask`),
+    addNetwork(wallet, network, facts).then(
+      () => toast(`${network.name} added to ${wallet.info.name}`),
       (error: unknown) => {
-        if (!wasRejected(error)) toastProblem(refusalMessage(error, network))
+        if (!wasRejected(error)) toastProblem(refusalMessage(error, wallet, network))
       },
     )
 
-  return <ToolButton icon={<WalletMetamask className="size-5" />} label="Add to MetaMask" onClick={add} />
+  return (
+    <Menu
+      label="EVM wallet"
+      trigger={
+        <ToolButton
+          icon={<WalletIcon wallet={wallet} className="size-4" />}
+          label={wallet.info.name}
+          narrow
+          muted
+        />
+      }
+      sections={[
+        {
+          label: 'Sign with',
+          items: wallets.map((each) => ({
+            label: each.info.name,
+            icon: <WalletIcon wallet={each} />,
+            aside: each === wallet && <Check className="size-3.5 text-foreground" />,
+            onSelect: () => pickEvmWallet(each),
+          })),
+        },
+        {
+          items: [
+            {
+              label: `Add ${network.name} to ${wallet.info.name}`,
+              icon: <Plus className="size-4" />,
+              onSelect: add,
+            },
+          ],
+        },
+      ]}
+    />
+  )
 }
 
 type View = 'accounts' | 'governance' | 'bridge'
@@ -348,7 +381,7 @@ export function App() {
 
           <TabBar options={views} />
           <ActivityButton />
-          <MetaMaskButton />
+          <EvmWalletButton />
         </div>
       </header>
 
@@ -542,8 +575,8 @@ export function App() {
           />
         )}
 
-        {modal?.kind === 'metaMaskSend' && selected?.evmAddress && (
-          <MetaMaskSendModal source={selected.evmAddress} accounts={accounts} onClose={close} />
+        {modal?.kind === 'evmSend' && selected?.evmAddress && (
+          <EvmSendModal source={selected.evmAddress} accounts={accounts} onClose={close} />
         )}
 
         {modal?.kind === 'tokenBalances' && selected && selectedEvm && (
@@ -552,7 +585,7 @@ export function App() {
             source={selectedEvm}
             send={(holding, onBack) =>
               selected.evmAddress ? (
-                <MetaMaskSendModal
+                <EvmSendModal
                   source={selected.evmAddress}
                   accounts={accounts}
                   initial={holding}

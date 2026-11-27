@@ -8,9 +8,9 @@ Browser wallet for the Numen chain, static SPA with no backend, keys never leave
 - On chain identity, checked by a registrar
 - Multisigs, proxies, and vesting schedules
 - Validator seats and session keys
-- Numen added to MetaMask in one click, and EVM balances brought back to Substrate accounts
+- Numen added to browser EVM wallets discovered via EIP-6963, and EVM balances brought back to Substrate accounts
 - What an EVM address held under Frontier, claimed for it in one click with nothing to sign
-- ERC20 transfers from EVM accounts, signed in MetaMask
+- ERC20 transfers from EVM accounts, signed in the selected EVM wallet
 
 ## Running it
 
@@ -53,7 +53,7 @@ None of this applies to the wallet `pnpm dev` serves from localhost, or to publi
 ## What it does not do
 
 - **Hardware wallets.** Ledger needs its own Numen app registered before the device will recognise anything this page hands it.
-- **Ethereum signing.** MetaMask holds the EVM keys and signs the token transfers and withdrawals the wallet builds. Other contract calls stay in MetaMask.
+- **Ethereum signing.** Your browser EVM wallet holds the EVM keys and signs the token transfers, withdrawals, and bridge calls Numen Wallet builds. Other contract calls stay in that wallet.
 
 ## Security
 

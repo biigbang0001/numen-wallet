@@ -4,38 +4,84 @@ import { expectAddress, fillAddress, pickAddress } from './address'
 /** The suite runs on a Frontier mock and again on a pallet-revive one. */
 const onRevive = () => test.info().project.name === 'revive'
 
-/** MetaMask is stubbed, so what is proved here is what the wallet asks it for. */
-async function withMetaMask(page: Page, outcome: 'accept' | 'reject' | 'fail' = 'accept') {
-  await page.addInitScript((mode) => {
-    const calls: unknown[] = []
-    Object.assign(window, {
-      __calls: calls,
-      ethereum: {
-        request: async (args: unknown) => {
-          calls.push(args)
-          if (mode === 'reject') throw Object.assign(new Error('User rejected'), { code: 4001 })
-          if (mode === 'fail') {
-            throw new Error('Could not fetch chain ID. Is your RPC URL correct?')
-          }
-          // What MetaMask answers with, which the wallet reads back
-          const { method } = args as { method: string }
-          if (method === 'eth_requestAccounts') {
-            return ['0x1234567890abcdef1234567890abcdef12345678']
-          }
-          // Numen Local, so nothing asks MetaMask to switch chains
-          if (method === 'eth_chainId') return '0x4e306'
-          if (method === 'eth_estimateGas') return '0x6086'
-          if (method === 'eth_gasPrice') return '0x3b9aca00'
-          return null
+const ICON = 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="4" fill="%237084ff"/></svg>'
+
+interface StubWalletSpec {
+  uuid: string
+  name: string
+  rdns: string
+  accounts?: string[]
+  outcome?: 'accept' | 'reject' | 'fail'
+}
+
+/** Browser EVM wallets are announced via EIP-6963 so every call can be recorded per wallet. */
+async function withEvmWallets(page: Page, specs: StubWalletSpec[]) {
+  await page.addInitScript(
+    ({ specs, icon }) => {
+      const calls: Array<{ rdns: string; method: string; params?: unknown }> = []
+      const details = specs.map((spec) => ({
+        info: { uuid: spec.uuid, name: spec.name, icon, rdns: spec.rdns },
+        provider: {
+          request: async (args: { method: string; params?: unknown }) => {
+            calls.push({ rdns: spec.rdns, method: args.method, params: args.params })
+            if (spec.outcome === 'reject') {
+              throw Object.assign(new Error('User rejected'), { code: 4001 })
+            }
+            if (spec.outcome === 'fail') {
+              throw new Error('Could not fetch chain ID. Is your RPC URL correct?')
+            }
+            if (args.method === 'eth_requestAccounts' || args.method === 'eth_accounts') {
+              return spec.accounts ?? ['0x1234567890abcdef1234567890abcdef12345678']
+            }
+            // Numen Local, so nothing asks the wallet to switch chains
+            if (args.method === 'eth_chainId') return '0x4e306'
+            if (args.method === 'eth_estimateGas') return '0x6086'
+            if (args.method === 'eth_gasPrice') return '0x3b9aca00'
+            return null
+          },
         },
-      },
-    })
-  }, outcome)
+      }))
+
+      Object.assign(window, { __calls: calls })
+      const announce = () => {
+        for (const detail of details) {
+          window.dispatchEvent(
+            new CustomEvent('eip6963:announceProvider', { detail: Object.freeze(detail) }),
+          )
+        }
+      }
+      window.addEventListener('eip6963:requestProvider', announce)
+      announce()
+    },
+    { specs, icon: ICON },
+  )
   await page.goto('/')
 }
 
+async function withEvmWallet(page: Page, outcome: 'accept' | 'reject' | 'fail' = 'accept') {
+  await withEvmWallets(page, [
+    {
+      uuid: '11111111-1111-1111-1111-111111111111',
+      name: 'MetaMask',
+      rdns: 'io.metamask',
+      outcome,
+    },
+  ])
+}
+
 const calls = (page: Page) =>
-  page.evaluate(() => (window as unknown as { __calls: Array<Record<string, never>> }).__calls)
+  page.evaluate(
+    () =>
+      (window as unknown as { __calls: Array<{ rdns: string; method: string; params?: unknown }> })
+        .__calls,
+  )
+
+/** Opens the header EVM wallet menu and triggers adding the active network. */
+async function addFromHeader(page: Page, walletName = 'MetaMask', networkName?: string) {
+  await page.getByRole('button', { name: walletName }).click()
+  const label = networkName ? `Add ${networkName} to ${walletName}` : new RegExp(`^Add .* to ${walletName}$`)
+  await page.getByRole('menuitem', { name: label }).click()
+}
 
 /** The accounts the wallet finds already saved when it loads. */
 async function watching(
@@ -66,15 +112,15 @@ async function watching(
   await page.reload()
 }
 
-test('the button stays away when there is no MetaMask', async ({ page }) => {
+test('the button stays away when no EIP-6963 wallet announces', async ({ page }) => {
   await page.goto('/')
-  await expect(page.getByRole('button', { name: 'Add to MetaMask' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'MetaMask' })).toHaveCount(0)
 })
 
-test('hands MetaMask the network the wallet is pointed at', async ({ page }) => {
-  await withMetaMask(page)
-  await page.getByRole('button', { name: 'Add to MetaMask' }).click()
-  await expect(page.getByText('added to MetaMask')).toBeVisible()
+test('hands the selected wallet the network Numen Wallet is pointed at', async ({ page }) => {
+  await withEvmWallet(page)
+  await addFromHeader(page, 'MetaMask', 'Numen Local')
+  await expect(page.getByText('Numen Local added to MetaMask')).toBeVisible()
 
   const [call] = (await calls(page)) as unknown as Array<{
     method: string
@@ -100,10 +146,10 @@ test('hands MetaMask the network the wallet is pointed at', async ({ page }) => 
 })
 
 test('follows the endpoint picker', async ({ page }) => {
-  await withMetaMask(page)
+  await withEvmWallet(page)
   await page.getByRole('combobox', { name: 'RPC endpoint' }).click()
   await page.getByRole('option', { name: 'Numen', exact: true }).click()
-  await page.getByRole('button', { name: 'Add to MetaMask' }).click()
+  await addFromHeader(page, 'MetaMask', 'Numen')
 
   const [call] = (await calls(page)) as unknown as Array<{
     params: Array<{ chainId: string; rpcUrls: string[]; blockExplorerUrls: string[] }>
@@ -116,25 +162,48 @@ test('follows the endpoint picker', async ({ page }) => {
 })
 
 test('says nothing when the user clicks the prompt away', async ({ page }) => {
-  await withMetaMask(page, 'reject')
-  await page.getByRole('button', { name: 'Add to MetaMask' }).click()
+  await withEvmWallet(page, 'reject')
+  await addFromHeader(page)
 
   // Nothing is announced at all, since walking away is not a failure
   await expect(page.locator('[data-sonner-toast]')).toHaveCount(0)
 })
 
-test('repeats the reason MetaMask gives for turning the network down', async ({ page }) => {
-  await withMetaMask(page, 'fail')
-  await page.getByRole('button', { name: 'Add to MetaMask' }).click()
+test('repeats the reason the wallet gives for turning the network down', async ({ page }) => {
+  await withEvmWallet(page, 'fail')
+  await addFromHeader(page)
 
   await expect(page.getByText(/Could not fetch chain ID/)).toBeVisible()
 })
+
+test('switches between announced EVM wallets in the header and remembers the choice', async ({ page }) => {
+  await withEvmWallets(page, [
+    { uuid: 'u-1', name: 'MetaMask', rdns: 'io.metamask', accounts: [EVM] },
+    { uuid: 'u-2', name: 'Rabby Wallet', rdns: 'io.rabby', accounts: [EVM2] },
+  ])
+
+  await page.getByRole('button', { name: 'MetaMask' }).click()
+  await page.getByRole('menuitem', { name: 'Rabby Wallet' }).click()
+  await expect(page.getByRole('button', { name: 'Rabby Wallet' })).toBeVisible()
+
+  await addFromHeader(page, 'Rabby Wallet', 'Numen Local')
+  await expect(page.getByText('Numen Local added to Rabby Wallet')).toBeVisible()
+
+  const asked = await calls(page)
+  expect(asked).toHaveLength(1)
+  expect(asked[0]?.rdns).toBe('io.rabby')
+  expect(asked[0]?.method).toBe('wallet_addEthereumChain')
+
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Rabby Wallet' })).toBeVisible()
+})
+
 const VAULT = 'nu32czLMgUWfEXJgQPyWH3AMdjXbaBoqghDwtJbhaJf9UJJ5U'
 
 /** Its public key, which is what the EVM side is handed as the destination. */
 const VAULT_KEY = '1111111111111111111111111111111111111111111111111111111111111111'
 
-/** The address the stubbed MetaMask is on. */
+/** The address the stubbed EVM wallet holds. */
 const EVM = '0x1234567890abcdef1234567890abcdef12345678'
 
 /** The account an H160 spends from, which is what adding that H160 to the wallet stores. */
@@ -142,8 +211,8 @@ const MIRROR = 'nu2uaQWzSyDzXHrgd78sQL2871qL2LpPU6kHeeb4ETtXfnASg'
 
 const card = (page: Page, name: string) => page.locator('article').filter({ hasText: name })
 
-test('asks MetaMask for the call that brings funds back', async ({ page }) => {
-  await withMetaMask(page)
+test('asks the EVM wallet for the call that brings funds back', async ({ page }) => {
+  await withEvmWallet(page)
   await watching(page, [
     { address: MIRROR, evmAddress: EVM, name: 'Mirror' },
     { address: VAULT, evmAddress: null, name: 'Vault' },
@@ -166,7 +235,7 @@ test('asks MetaMask for the call that brings funds back', async ({ page }) => {
   }>
   const sent = asked.find((call) => call.method === 'eth_sendTransaction')
 
-  // MetaMask is already sitting on Numen, so it is never asked to switch
+  // The wallet is already sitting on Numen, so it is never asked to switch
   expect(asked.some((call) => call.method === 'wallet_addEthereumChain')).toBe(false)
   expect(sent!.params[0]!.to).toBe('0x0000000000000000000000000000000000000802')
   expect(sent!.params[0]!.from).toBe(EVM)
@@ -175,8 +244,37 @@ test('asks MetaMask for the call that brings funds back', async ({ page }) => {
   )
 })
 
+test('lets the user switch signer inside Send from EVM and syncs the header', async ({ page }) => {
+  await withEvmWallets(page, [
+    { uuid: 'u-1', name: 'MetaMask', rdns: 'io.metamask', accounts: [EVM2] },
+    { uuid: 'u-2', name: 'Rabby Wallet', rdns: 'io.rabby', accounts: [EVM] },
+  ])
+  await watching(page, [
+    { address: MIRROR, evmAddress: EVM, name: 'Mirror' },
+    { address: VAULT, evmAddress: null, name: 'Vault' },
+  ])
+
+  await card(page, 'Mirror').getByRole('button', { name: 'Send' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByText('MetaMask has not been let into this address')).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Ask MetaMask' })).toBeDisabled()
+
+  await dialog.getByRole('combobox', { name: 'Signer' }).click()
+  await page.getByRole('option', { name: 'Rabby Wallet' }).click()
+
+  await expect(dialog.getByText('has not been let into this address')).toHaveCount(0)
+  await pickAddress(page, dialog, 'Into', /Vault/)
+  await dialog.getByPlaceholder('0.0').fill('1')
+  await dialog.getByRole('button', { name: 'Ask Rabby Wallet' }).click()
+  await expect(page.getByText('Rabby Wallet is sending it')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Rabby Wallet' })).toBeVisible()
+
+  const sent = (await calls(page)).find((call) => call.method === 'eth_sendTransaction')
+  expect(sent?.rdns).toBe('io.rabby')
+})
+
 test('sends from an H160 added as a watched account', async ({ page }) => {
-  await withMetaMask(page)
+  await withEvmWallet(page)
   await page.getByRole('button', { name: 'Add account' }).first().click()
   const adding = page.getByRole('dialog')
   await adding.getByRole('radio', { name: 'Watch only' }).check()
@@ -190,7 +288,7 @@ test('sends from an H160 added as a watched account', async ({ page }) => {
 })
 
 test('refuses to bring a balance into the very address holding it', async ({ page }) => {
-  await withMetaMask(page)
+  await withEvmWallet(page)
   await watching(page, [{ address: MIRROR, evmAddress: EVM, name: 'Mirror' }])
 
   await card(page, 'Mirror').getByRole('button', { name: 'Send' }).click()
@@ -200,13 +298,13 @@ test('refuses to bring a balance into the very address holding it', async ({ pag
   await expect(dialog.getByText('This account is that EVM address')).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Ask MetaMask' })).toBeDisabled()
 
-  // Nothing was asked of MetaMask beyond which account it is on
+  // Nothing was asked of the wallet beyond which account it holds
   const asked = (await calls(page)) as unknown as Array<{ method: string }>
   expect(asked.every((call) => call.method === 'eth_requestAccounts')).toBe(true)
 })
 
 test('offers no menu item for what the Send button already does', async ({ page }) => {
-  await withMetaMask(page)
+  await withEvmWallet(page)
   await watching(page, [
     { address: MIRROR, evmAddress: EVM, name: 'Mirror' },
     { address: VAULT, evmAddress: null, name: 'Vault' },
@@ -215,7 +313,7 @@ test('offers no menu item for what the Send button already does', async ({ page 
   for (const name of ['Mirror', 'Vault']) {
     await card(page, name).getByRole('button', { name: 'Account menu' }).click()
     await expect(page.getByRole('menuitem', { name: 'Rename this account' })).toBeVisible()
-    await expect(page.getByRole('menuitem', { name: 'Send from MetaMask' })).toHaveCount(0)
+    await expect(page.getByRole('menuitem', { name: 'Send from EVM' })).toHaveCount(0)
     await expect(page.getByRole('menuitem', { name: 'Token balances' })).toHaveCount(0)
     await page.keyboard.press('Escape')
   }
@@ -224,7 +322,7 @@ test('offers no menu item for what the Send button already does', async ({ page 
 /** The mock chain's token on six decimals. */
 const MUSD = '0x5fbdb2315678afecb367f032d93f642f64180aa3'
 
-/** A second address MetaMask does not hold, for a token to land on. */
+/** A second address the first stub wallet does not hold, for a token to land on. */
 const EVM2 = '0x9e4c2b1f7a3d5e6f8091a2b3c4d5e6f708192a3b'
 const MIRROR2 = 'nu5JDu2uZr7yS4ujGYsSBrHghTHzYcKRspQiXBqgJnTgLB9LQ'
 
@@ -247,7 +345,7 @@ const tokenBalances = async (page: Page, name: string) => {
 }
 
 test('lists what an EVM address holds in a dialog, not on its card', async ({ page }) => {
-  await withMetaMask(page)
+  await withEvmWallet(page)
   await watching(page, [{ address: MIRROR, evmAddress: EVM, name: 'Mirror' }])
 
   await expect(card(page, 'Mirror').getByText('mUSD')).toHaveCount(0)
@@ -264,7 +362,7 @@ test('lists what an EVM address holds in a dialog, not on its card', async ({ pa
 })
 
 test('says so when an EVM address holds none of the tokens', async ({ page }) => {
-  await withMetaMask(page)
+  await withEvmWallet(page)
   await watching(page, [{ address: BARE_MIRROR, evmAddress: BARE, name: 'Bare' }])
 
   const dialog = await tokenBalances(page, 'Bare')
@@ -275,7 +373,7 @@ test('says so when an EVM address holds none of the tokens', async ({ page }) =>
 const GOLD = '0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0'
 
 test('turns on a token the wallet does not list and keeps it for every account', async ({ page }) => {
-  await withMetaMask(page)
+  await withEvmWallet(page)
   await watching(page, [
     { address: MIRROR, evmAddress: EVM, name: 'Mirror' },
     { address: BARE_MIRROR, evmAddress: BARE, name: 'Bare' },
@@ -304,7 +402,7 @@ test('turns on a token the wallet does not list and keeps it for every account',
 })
 
 test('lists every token on chain and narrows it by search and by what is on', async ({ page }) => {
-  await withMetaMask(page)
+  await withEvmWallet(page)
   await watching(page, [{ address: BARE_MIRROR, evmAddress: BARE, name: 'Bare' }])
 
   const dialog = await tokenBalances(page, 'Bare')
@@ -337,7 +435,7 @@ test('lists every token on chain and narrows it by search and by what is on', as
 })
 
 test('scrolls the token list inside the dialog and never sideways', async ({ page }) => {
-  await withMetaMask(page)
+  await withEvmWallet(page)
   await watching(page, [{ address: BARE_MIRROR, evmAddress: BARE, name: 'Bare' }])
 
   const dialog = await tokenBalances(page, 'Bare')
@@ -358,7 +456,7 @@ test('scrolls the token list inside the dialog and never sideways', async ({ pag
 })
 
 test('treats a token the wallet lists as listed even after an import', async ({ page }) => {
-  await withMetaMask(page)
+  await withEvmWallet(page)
   await page.evaluate((token) => {
     localStorage.setItem('numen-wallet-tokens-v1', JSON.stringify({ local: [token] }))
   }, MUSD)
@@ -370,7 +468,7 @@ test('treats a token the wallet lists as listed even after an import', async ({ 
 })
 
 test("opens Send with the row's token already picked", async ({ page }) => {
-  await withMetaMask(page)
+  await withEvmWallet(page)
   await watching(page, [
     { address: MIRROR, evmAddress: EVM, name: 'Mirror' },
     { address: MIRROR2, evmAddress: EVM2, name: 'Cold' },
@@ -396,7 +494,7 @@ test("opens Send with the row's token already picked", async ({ page }) => {
 })
 
 test('keeps token balances open under a dialog opened from one of its rows', async ({ page }) => {
-  await withMetaMask(page)
+  await withEvmWallet(page)
   await watching(page, [{ address: MIRROR, evmAddress: EVM, name: 'Mirror' }])
   const balances = page.getByRole('dialog', { name: 'Token balances' })
   // A mark on the node itself, which a dialog opened afresh would not carry
@@ -427,7 +525,7 @@ test('keeps token balances open under a dialog opened from one of its rows', asy
 })
 
 test('opens Receive with only the EVM address for a token', async ({ page }) => {
-  await withMetaMask(page)
+  await withEvmWallet(page)
   await watching(page, [{ address: MIRROR, evmAddress: EVM, name: 'Mirror' }])
 
   await (await tokenBalances(page, 'Mirror')).getByRole('button', { name: 'Receive mUSD' }).click()
@@ -440,7 +538,7 @@ test('opens Receive with only the EVM address for a token', async ({ page }) => 
 
 test('keeps token balances off a Numen account under Frontier', async ({ page }) => {
   test.skip(onRevive(), 'pallet-revive gives a Numen account an H160 to hold tokens with')
-  await withMetaMask(page)
+  await withEvmWallet(page)
   await watching(page, [{ address: VAULT, evmAddress: null, name: 'Vault' }])
 
   await expect(card(page, 'Vault').getByRole('button', { name: 'Receive' })).toBeVisible()
@@ -501,7 +599,7 @@ test('sends a token from a Numen account, signed like any other call', async ({ 
 
 test('opens token balances on a Numen account the chain maps an H160 to', async ({ page }) => {
   test.skip(!onRevive(), 'Frontier gives a Numen account no H160 to hold tokens with')
-  await withMetaMask(page)
+  await withEvmWallet(page)
   await watching(page, [{ address: VAULT, evmAddress: null, name: 'Vault' }])
 
   const dialog = await tokenBalances(page, 'Vault')
@@ -510,7 +608,7 @@ test('opens token balances on a Numen account the chain maps an H160 to', async 
 })
 
 test('offers what an EVM address holds in its Send dialog', async ({ page }) => {
-  await withMetaMask(page)
+  await withEvmWallet(page)
   await watching(page, [{ address: MIRROR, evmAddress: EVM, name: 'Mirror' }])
 
   await card(page, 'Mirror').getByRole('button', { name: 'Send' }).click()
@@ -523,8 +621,8 @@ test('offers what an EVM address holds in its Send dialog', async ({ page }) => 
   await expect(dialog.getByText('holds 525.694 mUSD')).toBeVisible()
 })
 
-test('asks MetaMask for a token transfer to the contract', async ({ page }) => {
-  await withMetaMask(page)
+test('asks the EVM wallet for a token transfer to the contract', async ({ page }) => {
+  await withEvmWallet(page)
   await watching(page, [
     { address: MIRROR, evmAddress: EVM, name: 'Mirror' },
     { address: MIRROR2, evmAddress: EVM2, name: 'Cold' },
@@ -551,7 +649,7 @@ test('asks MetaMask for a token transfer to the contract', async ({ page }) => {
 })
 
 test('refuses a Numen address as the place a token goes', async ({ page }) => {
-  await withMetaMask(page)
+  await withEvmWallet(page)
   await watching(page, [{ address: MIRROR, evmAddress: EVM, name: 'Mirror' }])
 
   const dialog = await sendingToken(page, 'Mirror', /mUSD/)
@@ -562,7 +660,7 @@ test('refuses a Numen address as the place a token goes', async ({ page }) => {
 })
 
 test('refuses to send a token into its own contract', async ({ page }) => {
-  await withMetaMask(page)
+  await withEvmWallet(page)
   await watching(page, [{ address: MIRROR, evmAddress: EVM, name: 'Mirror' }])
 
   const dialog = await sendingToken(page, 'Mirror', /mUSD/)
@@ -578,10 +676,9 @@ test('refuses to send a token into its own contract', async ({ page }) => {
 /** The account pallet-revive spends EVM from, MIRROR being Frontier's. */
 const MIRROR_REVIVE = 'nu347WpTCXVBp91rqygK1XLhSGitvqc2xfSwTD8YAPqyaNtuu'
 
-
-test('claims what Frontier left for the address, with nothing for MetaMask to sign', async ({ page }) => {
+test('claims what Frontier left for the address, with nothing for the EVM wallet to sign', async ({ page }) => {
   test.skip(!onRevive(), 'There is nothing to claim before pallet-revive')
-  await withMetaMask(page)
+  await withEvmWallet(page)
   await watching(page, [{ address: MIRROR, evmAddress: EVM, name: 'Mirror' }])
 
   const mirror = card(page, 'Mirror')
@@ -625,7 +722,7 @@ test('keeps the claim shut for an account the chain has not seen', async ({ page
 
 test('offers no claim while the chain runs Frontier', async ({ page }) => {
   test.skip(onRevive(), 'The claim is the point under pallet-revive')
-  await withMetaMask(page)
+  await withEvmWallet(page)
   await watching(page, [{ address: MIRROR, evmAddress: EVM, name: 'Mirror' }])
 
   await expect(card(page, 'Mirror').getByText('locked')).toBeVisible()
@@ -634,7 +731,7 @@ test('offers no claim while the chain runs Frontier', async ({ page }) => {
 
 test('keeps an EVM account its group and name through the upgrade to pallet-revive', async ({ page }) => {
   test.skip(onRevive(), 'This chain has to start on Frontier to be upgraded')
-  await withMetaMask(page)
+  await withEvmWallet(page)
   await page.evaluate(
     (layout) => localStorage.setItem('numen-wallet-v1', JSON.stringify(layout)),
     {

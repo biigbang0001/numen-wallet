@@ -2,7 +2,6 @@ import { Fragment, useEffect, useState } from 'react'
 import { ArrowLeftRight, ExternalLink } from 'lucide-react'
 import NetworkBase from '@web3icons/react/icons/networks/NetworkBase'
 import NetworkBaseSepolia from '@web3icons/react/icons/networks/NetworkBaseSepolia'
-import WalletMetamask from '@web3icons/react/icons/wallets/WalletMetamask'
 import logo from '@/assets/logo.svg'
 import { AmountField } from '@/accounts/AmountField'
 import {
@@ -47,7 +46,7 @@ import {
 } from '@/components/ui/item'
 import { Spinner } from '@/components/ui/spinner'
 import {
-  addBaseToMetaMask,
+  addBaseNetwork,
   bridgeRecipientProblem,
   bridgeToBase,
   bridgeToNumen,
@@ -58,13 +57,15 @@ import {
   watchBaseToken,
   type BaseBridgeState,
 } from '@/evm/bridge'
+import { EvmSignerField, WalletIcon } from '@/evm/WalletControls'
 import {
   connectedAccounts,
   currentChainId,
   evmAccounts,
-  metaMask,
+  useEvmWallet,
+  useEvmWallets,
   wasRejected,
-} from '@/evm/metamask'
+} from '@/evm/wallet'
 import { isEvmAddress, shorten } from '@/lib/address'
 import { amountProblem, formatAmount, parseAmount } from '@/lib/balance'
 import { cn } from '@/lib/cn'
@@ -187,17 +188,18 @@ function formatClock(timestamp: number): string {
 
 /**
  * Bidirectional Hyperlane NUMN bridge between Numen and Base.
- * Every bridge transfer is signed through MetaMask as an EVM transaction so
+ * Every bridge transfer is signed through a browser EVM wallet so
  * pallet-revive-eth-rpc indexes Dispatch and InsertedIntoTree logs for the
  * Hyperlane validator and relayer.
  */
 export function BridgeView({ route, facts }: { route: BridgeRoute; facts: ChainFacts }) {
   const { network } = useChain()
+  const wallets = useEvmWallets()
+  const wallet = useEvmWallet()
   const [direction, setDirection] = useState<BridgeDirection>('n2b')
-  const [hasMetaMask] = useState(() => metaMask() !== null)
-  const [mmAccounts, setMmAccounts] = useState<string[]>([])
+  const [walletAccounts, setWalletAccounts] = useState<string[]>([])
   const [pickedSender, setPickedSender] = useState('')
-  const [mmChainId, setMmChainId] = useState<number | null>(null)
+  const [walletChainId, setWalletChainId] = useState<number | null>(null)
   const [recipient, setRecipient] = useState('')
   const [amount, setAmount] = useState('')
   const [recipientError, setRecipientError] = useState('')
@@ -215,49 +217,51 @@ export function BridgeView({ route, facts }: { route: BridgeRoute; facts: ChainF
   const sessionRecords = records.filter((entry) => entry.evmChainId === facts.evmChainId)
 
   const sender =
-    mmAccounts.find((entry) => entry.toLowerCase() === pickedSender.toLowerCase()) ??
-    mmAccounts[0] ??
+    walletAccounts.find((entry) => entry.toLowerCase() === pickedSender.toLowerCase()) ??
+    walletAccounts[0] ??
     ''
 
   const n2b = direction === 'n2b'
-  const onBase = mmChainId === route.base.chainId
-  const onNumenChain = mmChainId === route.numenDomain
+  const onBase = walletChainId === route.base.chainId
+  const onNumenChain = walletChainId === route.numenDomain
 
   useEffect(() => {
-    const provider = metaMask()
-    if (!provider) return
+    setWalletAccounts([])
+    setPickedSender('')
+    setWalletChainId(null)
+    if (!wallet) return
     let active = true
 
-    connectedAccounts().then(
+    connectedAccounts(wallet).then(
       (list) => {
-        if (active) setMmAccounts(list)
+        if (active) setWalletAccounts(list)
       },
       () => {},
     )
-    currentChainId().then(
+    currentChainId(wallet).then(
       (id) => {
-        if (active) setMmChainId(id)
+        if (active) setWalletChainId(id)
       },
       () => {},
     )
 
     const onAccountsChanged = (next: unknown) => {
-      if (Array.isArray(next)) setMmAccounts(next as string[])
+      if (Array.isArray(next)) setWalletAccounts(next as string[])
     }
     const onChainChanged = (hex: unknown) => {
       if (typeof hex !== 'string') return
       const parsed = Number.parseInt(hex, 16)
-      if (!Number.isNaN(parsed)) setMmChainId(parsed)
+      if (!Number.isNaN(parsed)) setWalletChainId(parsed)
     }
 
-    provider.on?.('accountsChanged', onAccountsChanged)
-    provider.on?.('chainChanged', onChainChanged)
+    wallet.provider.on?.('accountsChanged', onAccountsChanged)
+    wallet.provider.on?.('chainChanged', onChainChanged)
     return () => {
       active = false
-      provider.removeListener?.('accountsChanged', onAccountsChanged)
-      provider.removeListener?.('chainChanged', onChainChanged)
+      wallet.provider.removeListener?.('accountsChanged', onAccountsChanged)
+      wallet.provider.removeListener?.('chainChanged', onChainChanged)
     }
-  }, [])
+  }, [wallet])
 
   const { data: mirror } = useEvmAccount(sender || null)
   const balances = useBalances(mirror ? [mirror] : [])
@@ -266,7 +270,7 @@ export function BridgeView({ route, facts }: { route: BridgeRoute; facts: ChainF
   const { data: numenBridgeFee } = useBridgeFee(route.numenBridge, route.base.domain)
 
   useEffect(() => {
-    if (!n2b || !sender || !onNumenChain || numenBridgeFee === undefined) {
+    if (!wallet || !n2b || !sender || !onNumenChain || numenBridgeFee === undefined) {
       setNumenGas(null)
       return
     }
@@ -276,7 +280,7 @@ export function BridgeView({ route, facts }: { route: BridgeRoute; facts: ChainF
     }
     let active = true
     const probeRecipient = isEvmAddress(recipient.trim()) ? recipient.trim() : sender
-    estimateNumenBridgeGas(route, sender, probeRecipient, numenBridgeFee).then(
+    estimateNumenBridgeGas(wallet, route, sender, probeRecipient, numenBridgeFee).then(
       (gas) => {
         if (active) setNumenGas(gas)
       },
@@ -287,10 +291,10 @@ export function BridgeView({ route, facts }: { route: BridgeRoute; facts: ChainF
     return () => {
       active = false
     }
-  }, [n2b, sender, onNumenChain, numenBridgeFee, numenTransferable, recipient, route])
+  }, [wallet, n2b, sender, onNumenChain, numenBridgeFee, numenTransferable, recipient, route])
 
   useEffect(() => {
-    if (n2b || !sender || !onBase) {
+    if (!wallet || n2b || !sender || !onBase) {
       setBaseState(null)
       setBaseLoading(false)
       setBaseError('')
@@ -299,7 +303,7 @@ export function BridgeView({ route, facts }: { route: BridgeRoute; facts: ChainF
     let active = true
     setBaseLoading(true)
     setBaseError('')
-    readBaseState(route.base, route.numenDomain, sender).then(
+    readBaseState(wallet, route.base, route.numenDomain, sender).then(
       (state) => {
         if (!active) return
         setBaseState(state)
@@ -317,7 +321,7 @@ export function BridgeView({ route, facts }: { route: BridgeRoute; facts: ChainF
     return () => {
       active = false
     }
-  }, [n2b, sender, onBase, route, refreshTick])
+  }, [wallet, n2b, sender, onBase, route, refreshTick])
 
   const swapDirection = () => {
     setDirection((current) => (current === 'n2b' ? 'b2n' : 'n2b'))
@@ -326,15 +330,16 @@ export function BridgeView({ route, facts }: { route: BridgeRoute; facts: ChainF
   }
 
   const connect = async () => {
+    if (!wallet) return
     setSwitching(true)
     try {
-      const accounts = await evmAccounts()
-      setMmAccounts(accounts)
-      const id = await currentChainId()
-      if (id !== null) setMmChainId(id)
+      const accounts = await evmAccounts(wallet)
+      setWalletAccounts(accounts)
+      const id = await currentChainId(wallet)
+      if (id !== null) setWalletChainId(id)
     } catch (problem) {
       if (!wasRejected(problem)) {
-        toastProblem(problem instanceof Error ? problem.message : 'Could not connect MetaMask')
+        toastProblem(problem instanceof Error ? problem.message : `Could not connect ${wallet.info.name}`)
       }
     } finally {
       setSwitching(false)
@@ -342,15 +347,16 @@ export function BridgeView({ route, facts }: { route: BridgeRoute; facts: ChainF
   }
 
   const openBase = async () => {
+    if (!wallet) return
     setSwitching(true)
     try {
-      await ensureBase(route.base)
-      const id = await currentChainId()
-      setMmChainId(id ?? route.base.chainId)
+      await ensureBase(wallet, route.base)
+      const id = await currentChainId(wallet)
+      setWalletChainId(id ?? route.base.chainId)
     } catch (problem) {
       if (!wasRejected(problem)) {
         toastProblem(
-          problem instanceof Error ? problem.message : `Could not open ${route.base.name} in MetaMask`,
+          problem instanceof Error ? problem.message : `Could not open ${route.base.name} in ${wallet.info.name}`,
         )
       }
     } finally {
@@ -359,16 +365,17 @@ export function BridgeView({ route, facts }: { route: BridgeRoute; facts: ChainF
   }
 
   const addBase = async () => {
+    if (!wallet) return
     setSwitching(true)
     try {
-      await addBaseToMetaMask(route.base)
-      const id = await currentChainId()
-      setMmChainId(id ?? route.base.chainId)
-      toast(`${route.base.name} added to MetaMask`)
+      await addBaseNetwork(wallet, route.base)
+      const id = await currentChainId(wallet)
+      setWalletChainId(id ?? route.base.chainId)
+      toast(`${route.base.name} added to ${wallet.info.name}`)
     } catch (problem) {
       if (!wasRejected(problem)) {
         toastProblem(
-          problem instanceof Error ? problem.message : `MetaMask refused ${route.base.name}`,
+          problem instanceof Error ? problem.message : `${wallet.info.name} refused ${route.base.name}`,
         )
       }
     } finally {
@@ -377,12 +384,13 @@ export function BridgeView({ route, facts }: { route: BridgeRoute; facts: ChainF
   }
 
   const importBaseToken = async () => {
+    if (!wallet) return
     setSwitching(true)
     try {
-      const symbol = await watchBaseToken(route.base)
-      const id = await currentChainId()
-      if (id !== null) setMmChainId(id)
-      if (symbol) toast(`${symbol} added to MetaMask on ${route.base.name}`)
+      const symbol = await watchBaseToken(wallet, route.base)
+      const id = await currentChainId(wallet)
+      if (id !== null) setWalletChainId(id)
+      if (symbol) toast(`${symbol} added to ${wallet.info.name} on ${route.base.name}`)
     } catch (problem) {
       if (!wasRejected(problem)) {
         toastProblem(
@@ -403,6 +411,7 @@ export function BridgeView({ route, facts }: { route: BridgeRoute; facts: ChainF
   const parsedAmount = amountProblem(amount, 1n, DECIMALS) === null ? parseAmount(amount, DECIMALS) : null
 
   const submit = async () => {
+    if (!wallet) return
     setRecipientError('')
     setAmountError('')
 
@@ -447,6 +456,7 @@ export function BridgeView({ route, facts }: { route: BridgeRoute; facts: ChainF
       setBusy(true)
       try {
         const hash = await bridgeToBase(
+          wallet,
           network,
           facts,
           route,
@@ -463,12 +473,12 @@ export function BridgeView({ route, facts }: { route: BridgeRoute; facts: ChainF
           hash,
         })
         setAmount('')
-        toast('MetaMask sent it')
-        const id = await currentChainId()
-        if (id !== null) setMmChainId(id)
+        toast(`${wallet.info.name} sent it`)
+        const id = await currentChainId(wallet)
+        if (id !== null) setWalletChainId(id)
       } catch (problem) {
         if (!wasRejected(problem)) {
-          toastProblem(problem instanceof Error ? problem.message : 'MetaMask turned it down')
+          toastProblem(problem instanceof Error ? problem.message : `${wallet.info.name} turned it down`)
         }
       } finally {
         setBusy(false)
@@ -491,7 +501,7 @@ export function BridgeView({ route, facts }: { route: BridgeRoute; facts: ChainF
 
     setBusy(true)
     try {
-      const hash = await bridgeToNumen(route, sender, target, planck, baseState.fee)
+      const hash = await bridgeToNumen(wallet, route, sender, target, planck, baseState.fee)
       recordBridge({
         evmChainId: facts.evmChainId,
         direction: 'b2n',
@@ -500,11 +510,11 @@ export function BridgeView({ route, facts }: { route: BridgeRoute; facts: ChainF
         hash,
       })
       setAmount('')
-      toast('MetaMask sent it')
+      toast(`${wallet.info.name} sent it`)
       setRefreshTick((tick) => tick + 1)
     } catch (problem) {
       if (!wasRejected(problem)) {
-        toastProblem(problem instanceof Error ? problem.message : 'MetaMask turned it down')
+        toastProblem(problem instanceof Error ? problem.message : `${wallet.info.name} turned it down`)
       }
     } finally {
       setBusy(false)
@@ -537,9 +547,10 @@ export function BridgeView({ route, facts }: { route: BridgeRoute; facts: ChainF
 
   const baseSymbol = baseState?.symbol ?? facts.symbol
   const sourceSymbol = n2b ? facts.symbol : baseSymbol
+  const walletName = wallet?.info.name ?? 'EVM wallet'
 
   const ctaLabel = !sender
-    ? 'Connect MetaMask'
+    ? `Connect ${walletName}`
     : !n2b && !onBase
       ? `Use ${route.base.name}`
       : n2b
@@ -606,7 +617,7 @@ export function BridgeView({ route, facts }: { route: BridgeRoute; facts: ChainF
     <>
       <section className={cn(SHELL, 'flex flex-wrap items-end gap-10 pt-6 pb-3 max-[560px]:gap-6')}>
         <BridgeStat
-          label={n2b ? `MetaMask on ${network.name}` : `MetaMask on ${route.base.name}`}
+          label={n2b ? `${walletName} on ${network.name}` : `${walletName} on ${route.base.name}`}
           value={statBalanceValue}
           unit={statBalanceValue !== '-' && statBalanceValue !== '…' ? sourceSymbol : undefined}
           lead
@@ -616,13 +627,13 @@ export function BridgeView({ route, facts }: { route: BridgeRoute; facts: ChainF
 
       <main className={cn(SHELL, 'grow pt-2 pb-16')}>
         <div className="grid max-w-[1232px] grid-cols-1 items-start gap-5 md:grid-cols-[minmax(0,480px)_minmax(0,1fr)] lg:grid-cols-[minmax(0,560px)_minmax(0,1fr)]">
-          {!hasMetaMask ? (
+          {!wallet ? (
             <Empty className="mt-0 border-solid">
               <EmptyHeader>
-                <EmptyTitle className="font-bold">No MetaMask on this browser.</EmptyTitle>
+                <EmptyTitle className="font-bold">No EVM wallet on this browser.</EmptyTitle>
                 <EmptyDescription>
-                  Bridge transfers require an EVM signature from MetaMask so the Hyperlane relayer
-                  can index and deliver them.
+                  Bridge transfers require an EVM signature from a browser wallet so the Hyperlane
+                  relayer can index and deliver them.
                 </EmptyDescription>
               </EmptyHeader>
             </Empty>
@@ -662,6 +673,8 @@ export function BridgeView({ route, facts }: { route: BridgeRoute; facts: ChainF
                   />
                 </div>
 
+                <EvmSignerField />
+
                 <Field label="Sender" aside={senderAside}>
                   {!sender ? (
                     <div className="flex items-center justify-between gap-2 pt-0.5">
@@ -676,28 +689,30 @@ export function BridgeView({ route, facts }: { route: BridgeRoute; facts: ChainF
                         Connect
                       </Button>
                     </div>
-                  ) : mmAccounts.length > 1 ? (
+                  ) : walletAccounts.length > 1 ? (
                     <Select
                       value={sender}
                       onValueChange={setPickedSender}
-                      options={mmAccounts.map((address) => ({
+                      options={walletAccounts.map((address) => ({
                         value: address,
                         label: shorten(address),
                       }))}
                       label="Sender"
                       className={INSIDE}
                     >
-                      <WalletMetamask className="size-4 shrink-0" />
+                      <WalletIcon wallet={wallet} className="size-4" />
                     </Select>
                   ) : (
                     <div className="flex items-center gap-2 pt-0.5">
-                      <WalletMetamask className="size-4 shrink-0" />
+                      <WalletIcon wallet={wallet} className="size-4" />
                       <span className="min-w-0 truncate font-mono text-[15px]">
                         {shorten(sender)}
                       </span>
-                      <Badge variant="muted" className="ml-auto shrink-0">
-                        MetaMask
-                      </Badge>
+                      {wallets.length === 1 && (
+                        <Badge variant="muted" className="ml-auto shrink-0">
+                          {wallet.info.name}
+                        </Badge>
+                      )}
                     </div>
                   )}
                 </Field>
@@ -811,9 +826,9 @@ export function BridgeView({ route, facts }: { route: BridgeRoute; facts: ChainF
                   ]}
                 />
               </CardContent>
-              {hasMetaMask && (
+              {wallet && (
                 <CardFooter className="pt-1">
-                  <Tip text={`Add ${route.base.name} to MetaMask to view balance on ${route.base.name}`}>
+                  <Tip text={`Add ${route.base.name} to ${wallet.info.name} to view balance on ${route.base.name}`}>
                     <Button
                       type="button"
                       variant="outline"
@@ -826,7 +841,7 @@ export function BridgeView({ route, facts }: { route: BridgeRoute; facts: ChainF
                     </Button>
                   </Tip>
                   <Tip
-                    text={`Import ${baseSymbol} into MetaMask so the balance shows on ${route.base.name}`}
+                    text={`Import ${baseSymbol} into ${wallet.info.name} so the balance shows on ${route.base.name}`}
                   >
                     <Button
                       type="button"
@@ -835,7 +850,7 @@ export function BridgeView({ route, facts }: { route: BridgeRoute; facts: ChainF
                       disabled={switching}
                       onClick={() => void importBaseToken()}
                     >
-                      <WalletMetamask className="size-3.5" />
+                      <WalletIcon wallet={wallet} className="size-3.5" />
                       Import {route.base.name} {baseSymbol}
                     </Button>
                   </Tip>

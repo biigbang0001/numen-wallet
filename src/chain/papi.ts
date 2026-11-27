@@ -1313,7 +1313,7 @@ export function createPapiRepository(network: Network): ChainRepository {
     },
 
     async quoteTokenTransfer(from, token, to, amount): Promise<CallQuote> {
-      if ((await layer) === 'frontier') throw new Error('Only MetaMask moves tokens on this chain')
+      if ((await layer) === 'frontier') throw new Error('Only an EVM wallet moves tokens on this chain')
       const run = await revive.apis.ReviveApi.call(
         from,
         token,

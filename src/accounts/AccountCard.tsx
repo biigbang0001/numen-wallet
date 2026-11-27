@@ -75,7 +75,7 @@ export type CardAction =
   | 'subs'
   | 'vesting'
   | 'sign'
-  | 'metaMaskSend'
+  | 'evmSend'
   | 'validator'
   | 'tokenBalances'
   | 'claimFallback'
@@ -267,9 +267,9 @@ function CardBody({
   const identity = standing?.own ?? null
   const asked = pendingWith(identity) !== null
   // Nothing here holds the key to an EVM address, so whatever leaves one is a
-  // call MetaMask signs rather than one the wallet sends
-  const viaMetaMask = account.evmAddress !== null
-  const shut = !viaMetaMask && !canSend(account)
+  // call an EVM wallet signs rather than one Numen Wallet sends
+  const viaEvm = account.evmAddress !== null
+  const shut = !viaEvm && !canSend(account)
   const { address: shownEvm, mapped } = useShownEvmAddress(account)
   // Which registrar this account is, if the chain lists it as one
   const seat = seatOf(registrars ?? [], account.address)
@@ -465,7 +465,7 @@ function CardBody({
               data-nodrag
               className="flex-1"
               disabled={shut}
-              onClick={ask(viaMetaMask ? 'metaMaskSend' : 'send')}
+              onClick={ask(viaEvm ? 'evmSend' : 'send')}
             >
               Send
             </Button>

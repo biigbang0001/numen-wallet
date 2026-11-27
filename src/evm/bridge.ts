@@ -5,12 +5,12 @@ import type { ChainFacts } from '@/chain/types'
 import { isEvmAddress, isSubstrateAddress } from '@/lib/address'
 import { balanceOfCall, readBalance } from './erc20'
 import {
-  metaMask,
   onNumen,
   wasRejected,
   type EthereumProvider,
   type EvmChainParams,
-} from './metamask'
+  type EvmWallet,
+} from './wallet'
 
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000'
 const UNRECOGNIZED_CHAIN = 4902
@@ -119,21 +119,16 @@ function isUnknownChain(error: unknown): boolean {
   return record.code === UNRECOGNIZED_CHAIN || record.data?.originalError?.code === UNRECOGNIZED_CHAIN
 }
 
-export async function addBaseToMetaMask(base: BridgeBase): Promise<void> {
-  const provider = metaMask()
-  if (!provider) throw new Error('No MetaMask found')
-
-  await provider.request({
+export async function addBaseNetwork(wallet: EvmWallet, base: BridgeBase): Promise<void> {
+  await wallet.provider.request({
     method: 'wallet_addEthereumChain',
     params: [baseChainParams(base)],
   })
 }
 
-/** Points MetaMask at Base, adding the network when MetaMask has not seen it before. */
-export async function ensureBase(base: BridgeBase): Promise<EthereumProvider> {
-  const provider = metaMask()
-  if (!provider) throw new Error('No MetaMask found')
-
+/** Points the wallet at Base, adding the network when the wallet has not seen it before. */
+export async function ensureBase(wallet: EvmWallet, base: BridgeBase): Promise<EthereumProvider> {
+  const { provider } = wallet
   const want = `0x${base.chainId.toString(16)}`
   const sitting = (await provider.request({ method: 'eth_chainId' })) as string
   if (sitting.toLowerCase() === want) return provider
@@ -146,7 +141,7 @@ export async function ensureBase(base: BridgeBase): Promise<EthereumProvider> {
   } catch (error) {
     if (wasRejected(error)) throw error
     if (isUnknownChain(error)) {
-      await addBaseToMetaMask(base)
+      await addBaseNetwork(wallet, base)
     } else {
       throw error
     }
@@ -155,7 +150,7 @@ export async function ensureBase(base: BridgeBase): Promise<EthereumProvider> {
   return provider
 }
 
-/** Reads the on-chain ERC20 symbol of the Base synthetic token through MetaMask. */
+/** Reads the on-chain ERC20 symbol of the Base synthetic token through the wallet. */
 async function readBaseTokenSymbol(provider: EthereumProvider, token: string): Promise<string> {
   const hex = (await provider.request({
     method: 'eth_call',
@@ -164,9 +159,9 @@ async function readBaseTokenSymbol(provider: EthereumProvider, token: string): P
   return warp.symbol.decodeOutput(hexToU8a(hex))
 }
 
-/** Asks MetaMask to track the Base synthetic token using its on-chain symbol. */
-export async function watchBaseToken(base: BridgeBase): Promise<string | null> {
-  const provider = await ensureBase(base)
+/** Asks the wallet to track the Base synthetic token using its on-chain symbol. */
+export async function watchBaseToken(wallet: EvmWallet, base: BridgeBase): Promise<string | null> {
+  const provider = await ensureBase(wallet, base)
   const symbol = await readBaseTokenSymbol(provider, base.token)
   const added = Boolean(
     await provider.request({
@@ -191,14 +186,14 @@ export interface BaseBridgeState {
   fee: bigint
 }
 
-/** Reads synthetic token metadata, balance, Base ETH balance and bridge fee through MetaMask while on Base. */
+/** Reads synthetic token metadata, balance, Base ETH balance and bridge fee while on Base. */
 export async function readBaseState(
+  wallet: EvmWallet,
   base: BridgeBase,
   numenDomain: number,
   account: string,
 ): Promise<BaseBridgeState> {
-  const provider = metaMask()
-  if (!provider) throw new Error('No MetaMask found')
+  const { provider } = wallet
 
   const [symbol, tokenHex, ethHex, feeHex] = (await Promise.all([
     readBaseTokenSymbol(provider, base.token),
@@ -225,18 +220,17 @@ export async function readBaseState(
 }
 
 /**
- * Estimates Numen-side gas for `transferRemote` when MetaMask already sits on Numen.
- * Returns null when MetaMask sits on another chain so opening the tab never triggers a switch prompt.
+ * Estimates Numen-side gas for `transferRemote` when the wallet already sits on Numen.
+ * Returns null on another chain so opening the tab never triggers a switch prompt.
  */
 export async function estimateNumenBridgeGas(
+  wallet: EvmWallet,
   route: BridgeRoute,
   from: string,
   recipient: string,
   protocolFee: bigint,
 ): Promise<bigint | null> {
-  const provider = metaMask()
-  if (!provider) return null
-
+  const { provider } = wallet
   const want = `0x${route.numenDomain.toString(16)}`
   const sitting = (await provider.request({ method: 'eth_chainId' })) as string
   if (sitting.toLowerCase() !== want) return null
@@ -256,8 +250,9 @@ export async function estimateNumenBridgeGas(
   return (BigInt(gas) * BigInt(price) * 12n) / 10n
 }
 
-/** Sends native NUMN from Numen to a Base 0x address through MetaMask. */
+/** Sends native NUMN from Numen to a Base 0x address through the selected wallet. */
 export async function bridgeToBase(
+  wallet: EvmWallet,
   network: Network,
   facts: ChainFacts,
   route: BridgeRoute,
@@ -266,7 +261,7 @@ export async function bridgeToBase(
   amount: bigint,
   protocolFee: bigint,
 ): Promise<string> {
-  const provider = await onNumen(network, facts)
+  const provider = await onNumen(wallet, network, facts)
   const hash = (await provider.request({
     method: 'eth_sendTransaction',
     params: [
@@ -281,15 +276,16 @@ export async function bridgeToBase(
   return hash
 }
 
-/** Sends synthetic NUMN from Base back to a Numen 0x address through MetaMask. */
+/** Sends synthetic NUMN from Base back to a Numen 0x address through the selected wallet. */
 export async function bridgeToNumen(
+  wallet: EvmWallet,
   route: BridgeRoute,
   from: string,
   recipient: string,
   amount: bigint,
   protocolFee: bigint,
 ): Promise<string> {
-  const provider = await ensureBase(route.base)
+  const provider = await ensureBase(wallet, route.base)
   const tx: Record<string, string> = {
     from,
     to: route.base.token,

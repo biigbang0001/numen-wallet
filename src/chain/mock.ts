@@ -311,7 +311,7 @@ const callHashOf = (operation: Operation) => receipt(callText(operation))
 const ALICE = 'nu7SVAyQhPoGBJfFg7di66oYTV2KVBBeCw3Gt9qTRE2zpSUyb'
 const BOB = 'nu5sKtuEZG5GH9emAghk9MTdVPBJbieEsSD8Z6UKkA45afKcv'
 
-/** What Frontier left at the account it hashed for an H160, here the one the MetaMask stub holds. */
+/** What Frontier left at the account it hashed for an H160, here the one the EVM wallet stub holds. */
 const LEFT_BEHIND: [string, bigint][] = [
   ['0x1234567890abcdef1234567890abcdef12345678', 39_381n * UNIT + UNIT / 8n],
 ]
@@ -1032,7 +1032,7 @@ export function createMockRepository(
   }
 
   const quoteToken = (from: string, token: string, to: string, amount: bigint): CallQuote => {
-    if (evm === 'frontier') throw new Error('Only MetaMask moves tokens on this chain')
+    if (evm === 'frontier') throw new Error('Only an EVM wallet moves tokens on this chain')
     const held = readTokenBalance(token, reviveAddress(from))
     if (amount > held) throw new Error('ERC20InsufficientBalance')
     const deposit = readTokenBalance(token, to) === 0n ? TOKEN_DEPOSIT : 0n
