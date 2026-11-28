@@ -4,6 +4,7 @@
  * `ChainRepository.facts()` instead, so nothing here restates one.
  */
 
+import npo from '@/assets/tokens/npo.png'
 import wtmr from '@/assets/tokens/wtmr.svg'
 
 export const SS58_PREFIX = 14240
@@ -31,6 +32,7 @@ export const TOKENS: Record<number, { address: string; icon?: string }[]> = {
   32026: [
     { address: '0xa1795b3c6f74866c7def1df390f9e2e403dca2e9', icon: wtmr },
     { address: '0x2456f756084bc884f59bf1aa92845dee142cdb56' },
+    { address: '0x1e144970cb478adeaddbdfced586eb38afb3e0f9', icon: npo },
   ],
 }
 
